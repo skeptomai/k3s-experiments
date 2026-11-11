@@ -134,6 +134,7 @@ Unlike a typical remote-deploy workflow, Claude can SSH directly to the nodes an
 | `scripts/provision-tpm-devid.sh <node>` | Generates a TPM-bound DevID key on the node, creates a CSR, signs it with the DevID CA (key retrieved from 1Password `ipc-cluster DevID CA key`), and installs cert+blobs at `/etc/spire/`. Called automatically by `reinstall-nodes.sh`; warns if 1Password not authenticated. Idempotent. |
 | `scripts/install-kubevirt-node-prereqs.sh [node...]` | Creates host directories required by KubeVirt's virt-handler before it can start (Pelagos workaround for #445/#444); installs tmpfiles.d for volatile paths. Run once when deploying KubeVirt — **not** called by reinstall-nodes.sh |
 | `scripts/shutdown-cluster.sh` | Gracefully cordons all nodes, drains workers then control plane, shuts down workers first and ipc4 last |
+| `scripts/cluster-health.sh` | **Standard cluster health check.** Passive, Prometheus+kubectl based (nodes/pods/CrashLoopBackOff/DaemonSet readiness/Flux Kustomizations/Cilium status/CPU+NVMe temps); run from omen (or anywhere with `~/.kube/config` + tailnet access to `nazgul.taildd208.ts.net:9090`). For deeper active probes (NetworkPolicy enforcement test, OpenBao seal state, KubeVirt phase, per-app HTTP checks) use the separate `dotfiles` repo's `/check-cluster-health` skill, which SSHes to ipc4 and runs `sudo kubectl` — the two are complementary, not duplicates. |
 
 ## PXE Reinstall Workflow
 
