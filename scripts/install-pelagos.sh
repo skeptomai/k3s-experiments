@@ -146,10 +146,12 @@ Before=${K3S_SERVICE}.service
 [Service]
 Type=simple
 ExecStartPre=/usr/bin/mkdir -p /run/pelagos
-ExecStart=/usr/local/bin/pelagos-cri --pelagos-bin /usr/local/bin/pelagos --socket /run/pelagos/cri.sock --metrics-addr 0.0.0.0:9091
+ExecStart=/usr/local/bin/pelagos-cri --pelagos-bin /usr/local/bin/pelagos --socket /run/pelagos/cri.sock --metrics-addr 0.0.0.0:9091 \$PELAGOS_CRI_ARGS
 Restart=always
 RestartSec=5s
 Environment=RUST_LOG=info
+# Optional per-node settings, e.g. --shim-handler (pelagos-cri-shim-handlers add ...)
+EnvironmentFile=-/etc/pelagos/cri.env
 LimitNOFILE=1048576
 
 [Install]
