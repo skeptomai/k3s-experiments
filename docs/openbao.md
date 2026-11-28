@@ -17,7 +17,7 @@ to two places the moment it is printed (below).
 - `/mnt/primary_storage/openbao-cluster/openbao-init.txt` on nazgul (root, 0600): 5 recovery keys (3 needed) and the initial root token.
 - `/mnt/primary_storage/openbao-cluster/admin-token` on nazgul (root, 0600): token with policy `admin`, 768 h TTL, renewable. For daily admin work;
   keep the root token for break-glass. Renew: `bao token renew` with the token, or mint a new one with the root token and replace the file.
-- Second copy of the init output: 1Password item `OpenBao in-cluster init` (see the status in #30; the nazgul file alone is one disk).
+- Second copy of the init output: 1Password, Private vault, Secure Note `OpenBao in-cluster init` (saved and verified 2026-11-28: 5 recovery key lines + root token). Keep the two in step.
 - `~/.config/arcology/openbao-token` on omen and Secret `arcology-openbao` (keys `token`, `ca.crt`) in `arcology-system`: Arcology's scoped token
   (policy `arcology-root-material`: create/read/update under `arcology/` only).
 - cert-manager needs no stored credential: it logs in with Kubernetes auth (role `cert-manager`).
