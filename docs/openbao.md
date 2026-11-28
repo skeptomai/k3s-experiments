@@ -1,0 +1,67 @@
+# OpenBao: instances, credentials, recovery, rebuild
+
+Written 2026-11-28 after the in-cluster instance was replaced (k3s-experiments#30). Cause: the original init output (root token and recovery
+keys) from the 2026-08-05 migration (#13) was never saved, so the instance ran but could not be administered. Never again: the init output goes
+to two places the moment it is printed (below).
+
+## The three things called "OpenBao"
+
+| Instance | Role | Where | Credentials |
+|---|---|---|---|
+| in-cluster | PKI backend for cert-manager (`vault-pki-issuer`); Arcology root-material backup (`arcology/` mount) | namespace `openbao`, `openbao-0/1/2` (Raft, ipc4-6), `manifests/openbao/` | init output + admin token on nazgul (below) |
+| nazgul satellite | Transit auto-unseal for the in-cluster one, nothing else | Pelagos container on nazgul, `192.168.89.2:8200` | `/mnt/primary_storage/openbao-satellite/openbao-init.txt` (Shamir: 5 unseal keys, 3 needed, plus root token), `k3s-cluster-autounseal-token.txt` |
+| experiment 34 demo | throwaway dev mode | `openbao-demo` | fixed token `demo-root-token`; irrelevant |
+
+## Where the in-cluster credentials live
+
+- `/mnt/primary_storage/openbao-cluster/openbao-init.txt` on nazgul (root, 0600): 5 recovery keys (3 needed) and the initial root token.
+- `/mnt/primary_storage/openbao-cluster/admin-token` on nazgul (root, 0600): token with policy `admin`, 768 h TTL, renewable. For daily admin work;
+  keep the root token for break-glass. Renew: `bao token renew` with the token, or mint a new one with the root token and replace the file.
+- Second copy of the init output: 1Password item `OpenBao in-cluster init` (see the status in #30; the nazgul file alone is one disk).
+- `~/.config/arcology/openbao-token` on omen and Secret `arcology-openbao` (keys `token`, `ca.crt`) in `arcology-system`: Arcology's scoped token
+  (policy `arcology-root-material`: create/read/update under `arcology/` only).
+- cert-manager needs no stored credential: it logs in with Kubernetes auth (role `cert-manager`).
+- The unseal Transit token is Secret `openbao-autounseal-token` in namespace `openbao` (the satellite's token, not an admin credential).
+
+Read a credential without printing it, for example: `export BAO_TOKEN=$(ssh root@nazgul.taildd208.ts.net cat /mnt/primary_storage/openbao-cluster/admin-token)`.
+Note the pods themselves carry the Transit token as `BAO_TOKEN`: when exec-ing into a pod, pass your own with `env BAO_TOKEN=... bao ...`.
+
+## Recovery
+
+The in-cluster instance auto-unseals through the satellite, so a restart needs nothing from you as long as nazgul's satellite is up and unsealed
+(the satellite itself needs 3 of its 5 Shamir keys after a restart).
+
+Root token lost but an admin-capable token survives: `scripts/openbao-verify-recovery.sh` is the procedure (generate-root with 3 recovery keys; the
+script revokes the throwaway token, drop that line to keep one). Proven on 2026-11-28: PASS.
+
+**Not proven:** recovering with the recovery keys alone when NO valid token exists. OpenBao 2.6 moved generate-root to the authenticated
+`sys/generate-root-token` endpoint (the old unauthenticated `sys/generate-root` is deprecated and, per the project's notice, disabled by default
+from 2.5.3 via `disable_unauthed_generate_root_endpoints`). Before relying on that path, read the OpenBao deprecation notice and test it. Until then the
+protection against lockout is that BOTH the root token and the admin token are kept, in more than one place.
+
+Old data from before the replacement is kept, unused, at `/var/lib/openbao-data-old-20261128` on ipc4, ipc5 and ipc6 (about 16 MB each). It holds the
+previous Raft state (including the old PKI intermediate key). Delete it once nobody could want it: `sudo rm -rf` on each node.
+
+## Rebuild from scratch (also the procedure used on 2026-11-28)
+
+Prerequisites: Flux bootstrapped, `cert-manager` and `internal-ca` Ready, the nazgul satellite up and unsealed, Secret `openbao-autounseal-token`
+present in namespace `openbao`.
+
+1. Suspend Flux Kustomizations `vault-pki` and `openbao` (`kubectl -n flux-system patch kustomization X --type merge -p '{"spec":{"suspend":true}}'`).
+2. Replacing an existing instance only: scale `sts/openbao` to 0; delete PVCs `data-openbao-0/1/2`; on ipc4-6 move `/var/lib/openbao-data/*` aside (not delete);
+   clear `claimRef` on PVs `openbao-data-ipc4/5/6`; delete CertificateRequest `openbao-pki-intermediate` in `cert-manager`.
+3. Resume `openbao`. The pods start uninitialised and Transit-unsealed (`bao status`: `Initialized false`).
+4. Initialise, piping the output straight to nazgul so it is never displayed:
+   `kubectl -n openbao exec openbao-0 -- bao operator init -recovery-shares=5 -recovery-threshold=3 | ssh root@nazgul.taildd208.ts.net 'umask 077; mkdir -p /mnt/primary_storage/openbao-cluster; cat > /mnt/primary_storage/openbao-cluster/openbao-init.txt'`
+   Then store the same output in 1Password. `openbao-1` and `-2` join through `retry_join` and auto-unseal; confirm 3 voters with `bao operator raft list-peers`.
+5. PKI: `BAO_TOKEN=<root> scripts/setup-openbao-pki.sh` (new intermediate signed by `internal-ca-issuer`, role `home-lab`, Kubernetes auth role `cert-manager`).
+6. Resume `vault-pki`; `vault-pki-issuer` goes Ready. Delete the TLS Secrets of certificates it issued (`https-demo/hello-tls`, `ipvs-demo/ipvs-demo-tls`) so
+   cert-manager re-issues them from the new intermediate.
+7. Create the admin policy and token (policy `admin`: `path "*"` with create, read, update, delete, list, sudo; `bao token create -policy=admin -ttl=768h`), store at
+   `/mnt/primary_storage/openbao-cluster/admin-token`.
+8. Arcology: `hack/openbao/setup.sh` in the arcology repo (pass the admin token), create Secret `arcology-openbao` with `token` and `ca.crt`
+   (`kubectl -n openbao get secret openbao-tls -o jsonpath='{.data.ca\.crt}' | base64 -d`), `make deploy-lab OVERLAY=config/lab-openbao IMG=<built image>`.
+9. `scripts/openbao-verify-recovery.sh` must print PASS twice.
+
+A rebuild of the whole cluster from Git brings OpenBao back through Flux (`clusters/ipc/openbao.yaml`, `vault-pki.yaml`) up to step 3; steps 4 to 9 are manual
+and need the nazgul satellite. The init output of the previous instance is useless for a fresh Raft store: a new init always produces new keys.
