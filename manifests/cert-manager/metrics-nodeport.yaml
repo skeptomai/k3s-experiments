@@ -1,0 +1,19 @@
+# cert-manager controller metrics for the external Prometheus on nazgul (certmanager_certificate_expiration_timestamp_seconds,
+# certmanager_certificate_ready_status). A ClusterIP is not reachable from nazgul, so expose a NodePort, same pattern as
+# flux-system/kustomize-controller-metrics (30880) and openbao-nodeport (30930). The cert-manager namespace has no NetworkPolicy,
+# so nothing else is needed. Scrape job `cert_manager` and the alert rules live in the home-monitoring repo (rules/certificates.yml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: cert-manager-metrics-nodeport
+  namespace: cert-manager
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: cert-manager
+    app.kubernetes.io/component: controller
+  ports:
+    - name: http-metrics
+      port: 9402
+      targetPort: 9402
+      nodePort: 30902

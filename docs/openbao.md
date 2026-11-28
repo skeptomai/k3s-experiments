@@ -32,12 +32,24 @@ The in-cluster instance auto-unseals through the satellite, so a restart needs n
 (the satellite itself needs 3 of its 5 Shamir keys after a restart).
 
 Root token lost but an admin-capable token survives: `scripts/openbao-verify-recovery.sh` is the procedure (generate-root with 3 recovery keys; the
-script revokes the throwaway token, drop that line to keep one). Proven on 2026-11-28: PASS.
+script revokes the throwaway token, drop that line to keep one). Proven on the live instance 2026-11-28: PASS.
 
-**Not proven:** recovering with the recovery keys alone when NO valid token exists. OpenBao 2.6 moved generate-root to the authenticated
-`sys/generate-root-token` endpoint (the old unauthenticated `sys/generate-root` is deprecated and, per the project's notice, disabled by default
-from 2.5.3 via `disable_unauthed_generate_root_endpoints`). Before relying on that path, read the OpenBao deprecation notice and test it. Until then the
-protection against lockout is that BOTH the root token and the admin token are kept, in more than one place.
+**No valid token at all (recovery keys only) needs a config change first.** Tested 2026-11-28 on the live instance and on a scratch instance of the same image:
+- Live, default config: `PUT /v1/sys/generate-root-token/attempt` with no token answers 403, and the legacy unauthenticated `PUT /v1/sys/generate-root/attempt`
+  answers 405 (disabled). So recovery keys alone cannot start a generation. OpenBao 2.6 made the new endpoint authenticated and turned the legacy one off by default.
+- Scratch instance (OpenBao 2.6.1, Shamir seal, listener `disable_unauthed_generate_root_endpoints = false`): the legacy endpoint started a generation with no token,
+  one unseal share completed it, and the decoded token was `root`. The option is a **listener** field (as top-level it is ignored with a "unknown or unsupported field" warning).
+- Two traps: `bao operator generate-root -decode` calls the authenticated status endpoint and 403s without a token, so decode by hand (the token is the base64-decoded
+  `encoded_token` XORed byte-wise with the OTP string); and the pods carry the Transit token as `BAO_TOKEN`, so blank it for these calls (`env BAO_TOKEN= bao ...`).
+- NOT tested: the same sequence on the live auto-unseal (Transit) seal, where the shares are recovery keys. It is the documented behaviour, but it has not been run here.
+
+Break-glass procedure when every token is gone (proven on the scratch instance, not run on the live one):
+1. Suspend Flux for `openbao` (`kubectl -n flux-system patch kustomization openbao --type merge -p '{"spec":{"suspend":true}}'`).
+2. In ConfigMap `openbao-config` add `disable_unauthed_generate_root_endpoints = false` inside `listener "tcp" { ... }`, then `kubectl -n openbao rollout restart sts/openbao` (auto-unseal brings the pods back).
+3. `kubectl -n openbao exec openbao-0 -- env BAO_TOKEN= bao write -force -format=json sys/generate-root/attempt` returns a `nonce` and an `otp`.
+4. For 3 recovery keys: `kubectl -n openbao exec -i openbao-0 -- env BAO_TOKEN= bao write -format=json sys/generate-root/update key=<recovery key> nonce=<nonce>`; the third answer carries `encoded_token`.
+5. Decode: `python3 -c 'import base64,sys; e,o=sys.argv[1:]; print("".join(chr(x^y) for x,y in zip(base64.b64decode(e+"="*(-len(e)%4)),o.encode())))' <encoded_token> <otp>`.
+6. Use the root token to mint a new admin token, revoke the root token, and **undo step 2** (remove the option, restart, resume Flux): with it on, anyone on the network can cancel or hijack a generation.
 
 Old data from before the replacement is kept, unused, at `/var/lib/openbao-data-old-20261128` on ipc4, ipc5 and ipc6 (about 16 MB each). It holds the
 previous Raft state (including the old PKI intermediate key). Delete it once nobody could want it: `sudo rm -rf` on each node.
