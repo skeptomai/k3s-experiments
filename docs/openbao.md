@@ -26,6 +26,7 @@ to two places the moment it is printed (below).
   at the system maximum (768 h = 32 days) even when its period is longer, so **the Arcology token (period 1 year) also lapses in about a month without this job**. Two behaviours worth knowing: a lookup
   straight after a renewal is sometimes stale for a few seconds (the job waits and retries, and treats a TTL still below the renewal's lease as a failure); renewals through the NodePort land on any pod.
 - Second copy of the init output: 1Password, Private vault, Secure Note `OpenBao in-cluster init` (saved and verified 2026-11-28: 5 recovery key lines + root token). Keep the two in step.
+- Second copy of the satellite init output (5 Shamir unseal keys + root token): 1Password, Private vault, Secure Note `OpenBao satellite init` (saved 2026-11-29, 5 unseal key lines + root token verified). Keep it in step with `/mnt/primary_storage/openbao-satellite/openbao-init.txt`.
 - `~/.config/arcology/openbao-token` on omen and Secret `arcology-openbao` (keys `token`, `ca.crt`) in `arcology-system`: Arcology's scoped token
   (policy `arcology-root-material`: create/read/update under `arcology/` only).
 - cert-manager needs no stored credential: it logs in with Kubernetes auth (role `cert-manager`).
