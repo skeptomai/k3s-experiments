@@ -90,9 +90,12 @@ verify_01_02() {
     echo "FAIL: rollout timeout"; rc=1
   else
     # Retry curl a few times; kube-proxy rules may lag behind rollout completion.
+    # Probe the node's own LAN IP, NOT localhost: kube-proxy runs in nftables mode here (config/k3s-*.yaml,
+    # since 2026-08-01) and nftables-mode kube-proxy does not serve NodePorts on 127.0.0.1. localhost:30080
+    # fails on every node, upgraded or not (seen 2026-11-29 on ipc7 still at pelagos 0.65.109), while the node IP answers 200.
     local curl_ok=false
     for i in 1 2 3 4 5; do
-      if ssh $SSH_OPTS "$IPC4" "curl -sf --max-time 5 http://localhost:30080" > /dev/null 2>&1; then
+      if ssh $SSH_OPTS "$IPC4" "curl -sf --max-time 5 http://${IPC4_LAN:-192.168.88.55}:30080" > /dev/null 2>&1; then
         curl_ok=true; break
       fi
       sleep 5
