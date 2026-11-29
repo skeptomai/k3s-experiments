@@ -1,0 +1,12 @@
+[Unit]
+Description=Capture Kata/CRI evidence at 30, 60, 120 and 180 minutes after boot
+
+[Timer]
+# #659: the Kata pod stayed unrecoverable for about 2.5 hours after a cold boot, so sample across that whole window.
+OnBootSec=30min
+OnBootSec=60min
+OnBootSec=120min
+OnBootSec=180min
+
+[Install]
+WantedBy=timers.target

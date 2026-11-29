@@ -1,0 +1,8 @@
+[Unit]
+Description=Capture Kata/CRI evidence after a node cold boot (pelagos#659, arcology cold-start gate)
+After=pelagos-cri.service k3s-agent.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/arcology-coldstart-capture.sh
+TimeoutStartSec=300
