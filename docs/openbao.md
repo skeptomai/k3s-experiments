@@ -41,9 +41,9 @@ script revokes the throwaway token, drop that line to keep one). Proven on the l
   one unseal share completed it, and the decoded token was `root`. The option is a **listener** field (as top-level it is ignored with a "unknown or unsupported field" warning).
 - Two traps: `bao operator generate-root -decode` calls the authenticated status endpoint and 403s without a token, so decode by hand (the token is the base64-decoded
   `encoded_token` XORed byte-wise with the OTP string); and the pods carry the Transit token as `BAO_TOKEN`, so blank it for these calls (`env BAO_TOKEN= bao ...`).
-- NOT tested: the same sequence on the live auto-unseal (Transit) seal, where the shares are recovery keys. It is the documented behaviour, but it has not been run here.
+- Also tested on a scratch instance with the **same Transit seal as the live cluster** (satellite, key `k3s-cluster-unseal`, the existing unseal token; `scripts/openbao-autounseal-drill.sh`, 10 of 10 PASS on 2026-11-28/29): init issues 5 recovery keys and the instance auto-unseals; after its process is killed it comes back unsealed with its data and no human step; 3 of 5 recovery keys mint a root token with no prior token; 1 key alone does not. What is still not done is the break-glass on the LIVE pods themselves (it needs the config change and a rolling restart of the live cluster); the live recovery keys are known good from the authenticated run of `scripts/openbao-verify-recovery.sh`.
 
-Break-glass procedure when every token is gone (proven on the scratch instance, not run on the live one):
+Break-glass procedure when every token is gone (proven on scratch instances, including one with the live seal config; not run on the live pods):
 1. Suspend Flux for `openbao` (`kubectl -n flux-system patch kustomization openbao --type merge -p '{"spec":{"suspend":true}}'`).
 2. In ConfigMap `openbao-config` add `disable_unauthed_generate_root_endpoints = false` inside `listener "tcp" { ... }`, then `kubectl -n openbao rollout restart sts/openbao` (auto-unseal brings the pods back).
 3. `kubectl -n openbao exec openbao-0 -- env BAO_TOKEN= bao write -force -format=json sys/generate-root/attempt` returns a `nonce` and an `otp`.
