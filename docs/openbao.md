@@ -15,8 +15,16 @@ to two places the moment it is printed (below).
 ## Where the in-cluster credentials live
 
 - `/mnt/primary_storage/openbao-cluster/openbao-init.txt` on nazgul (root, 0600): 5 recovery keys (3 needed) and the initial root token.
-- `/mnt/primary_storage/openbao-cluster/admin-token` on nazgul (root, 0600): token with policy `admin`, 768 h TTL, renewable. For daily admin work;
-  keep the root token for break-glass. Renew: `bao token renew` with the token, or mint a new one with the root token and replace the file.
+- `/mnt/primary_storage/openbao-cluster/admin-token` on nazgul (root, 0600): **periodic** token (period 768 h) with policy `admin`, renewed daily by the job below.
+  For daily admin work; keep the root token for break-glass. Do not mint admin tokens with a plain `-ttl`: a non-periodic token hits the 768 h system maximum
+  from its creation however often it is renewed (the first admin token, made that way on 2026-11-28, was replaced on 2026-11-29). A periodic one needs
+  `bao token create -policy=admin -period=768h -orphan` with the root token.
+- `/mnt/primary_storage/openbao-cluster/token-accessors` and `ca.crt` on nazgul: the token-maintenance job's inputs (accessors of the tokens it renews, the CA for verified TLS).
+- **Token renewal and expiry alerting (2026-11-29):** `scripts/openbao-token-maint/` installs `openbao-token-maint.service` and `.timer` on nazgul (`install.sh`). Daily at 06:30 it renews the admin
+  token (`renew-self`) and the Arcology token (`renew-accessor`, using the admin token), waits, reads each expiry back, and writes `openbao_token_*` metrics to the node_exporter textfile collector;
+  the rules are in home-monitoring `rules/openbao-tokens.yml` (expiring under 14 d and 3 d, renewal stale over 36 h, renew failed, not periodic, metrics missing). OpenBao caps every token's effective TTL
+  at the system maximum (768 h = 32 days) even when its period is longer, so **the Arcology token (period 1 year) also lapses in about a month without this job**. Two behaviours worth knowing: a lookup
+  straight after a renewal is sometimes stale for a few seconds (the job waits and retries, and treats a TTL still below the renewal's lease as a failure); renewals through the NodePort land on any pod.
 - Second copy of the init output: 1Password, Private vault, Secure Note `OpenBao in-cluster init` (saved and verified 2026-11-28: 5 recovery key lines + root token). Keep the two in step.
 - `~/.config/arcology/openbao-token` on omen and Secret `arcology-openbao` (keys `token`, `ca.crt`) in `arcology-system`: Arcology's scoped token
   (policy `arcology-root-material`: create/read/update under `arcology/` only).
@@ -41,9 +49,11 @@ script revokes the throwaway token, drop that line to keep one). Proven on the l
   one unseal share completed it, and the decoded token was `root`. The option is a **listener** field (as top-level it is ignored with a "unknown or unsupported field" warning).
 - Two traps: `bao operator generate-root -decode` calls the authenticated status endpoint and 403s without a token, so decode by hand (the token is the base64-decoded
   `encoded_token` XORed byte-wise with the OTP string); and the pods carry the Transit token as `BAO_TOKEN`, so blank it for these calls (`env BAO_TOKEN= bao ...`).
-- Also tested on a scratch instance with the **same Transit seal as the live cluster** (satellite, key `k3s-cluster-unseal`, the existing unseal token; `scripts/openbao-autounseal-drill.sh`, 10 of 10 PASS on 2026-11-28/29): init issues 5 recovery keys and the instance auto-unseals; after its process is killed it comes back unsealed with its data and no human step; 3 of 5 recovery keys mint a root token with no prior token; 1 key alone does not. What is still not done is the break-glass on the LIVE pods themselves (it needs the config change and a rolling restart of the live cluster); the live recovery keys are known good from the authenticated run of `scripts/openbao-verify-recovery.sh`.
+- Also tested on a scratch instance with the **same Transit seal as the live cluster** (satellite, key `k3s-cluster-unseal`, the existing unseal token; `scripts/openbao-autounseal-drill.sh`, 10 of 10 PASS on 2026-11-28/29): init issues 5 recovery keys and the instance auto-unseals; after its process is killed it comes back unsealed with its data and no human step; 3 of 5 recovery keys mint a root token with no prior token; 1 key alone does not. The same sequence has since been run on the live pods (see below).
 
-Break-glass procedure when every token is gone (proven on scratch instances, including one with the live seal config; not run on the live pods):
+Break-glass procedure when every token is gone. **Run on the live instance on 2026-11-29**: option enabled and the pods rolled one at a time (each auto-unsealed), `generate-root` started with no token,
+3 of the 5 real recovery keys completed it, the minted token was `root` and was revoked at once, the original root and admin tokens were unaffected, then the option was removed and the pods rolled again
+(unauthenticated endpoints back to 403 and 405). The window with the option on was a few minutes. Also proven on scratch instances:
 1. Suspend Flux for `openbao` (`kubectl -n flux-system patch kustomization openbao --type merge -p '{"spec":{"suspend":true}}'`).
 2. In ConfigMap `openbao-config` add `disable_unauthed_generate_root_endpoints = false` inside `listener "tcp" { ... }`, then `kubectl -n openbao rollout restart sts/openbao` (auto-unseal brings the pods back).
 3. `kubectl -n openbao exec openbao-0 -- env BAO_TOKEN= bao write -force -format=json sys/generate-root/attempt` returns a `nonce` and an `otp`.
@@ -69,8 +79,8 @@ present in namespace `openbao`.
 5. PKI: `BAO_TOKEN=<root> scripts/setup-openbao-pki.sh` (new intermediate signed by `internal-ca-issuer`, role `home-lab`, Kubernetes auth role `cert-manager`).
 6. Resume `vault-pki`; `vault-pki-issuer` goes Ready. Delete the TLS Secrets of certificates it issued (`https-demo/hello-tls`, `ipvs-demo/ipvs-demo-tls`) so
    cert-manager re-issues them from the new intermediate.
-7. Create the admin policy and token (policy `admin`: `path "*"` with create, read, update, delete, list, sudo; `bao token create -policy=admin -ttl=768h`), store at
-   `/mnt/primary_storage/openbao-cluster/admin-token`.
+7. Create the admin policy and token (policy `admin`: `path "*"` with create, read, update, delete, list, sudo; `bao token create -policy=admin -period=768h -orphan`), store at
+   `/mnt/primary_storage/openbao-cluster/admin-token`, record its accessor in `token-accessors`, and install the renewal job (`scripts/openbao-token-maint/install.sh`).
 8. Arcology: `hack/openbao/setup.sh` in the arcology repo (pass the admin token), create Secret `arcology-openbao` with `token` and `ca.crt`
    (`kubectl -n openbao get secret openbao-tls -o jsonpath='{.data.ca\.crt}' | base64 -d`), `make deploy-lab OVERLAY=config/lab-openbao IMG=<built image>`.
 9. `scripts/openbao-verify-recovery.sh` must print PASS twice.

@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew the in-cluster OpenBao admin and Arcology tokens and write their expiry metrics
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/openbao-token-maint.sh

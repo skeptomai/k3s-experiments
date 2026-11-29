@@ -1,0 +1,11 @@
+[Unit]
+Description=Renew the in-cluster OpenBao tokens daily
+
+[Timer]
+# Daily, and at boot-time catch-up: Persistent=true runs a missed run as soon as nazgul is back. The alert allows 36 h.
+OnCalendar=*-*-* 06:30:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
