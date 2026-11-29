@@ -111,7 +111,7 @@ Unlike a typical remote-deploy workflow, Claude can SSH directly to the nodes an
 
 **Always give single-line commands** when asking the user to run something interactively.
 
-**Never signal or stop a process on a node or nazgul without verifying the target first.** A Bash hook (`scripts/claude-hooks/guard-remote-kill.sh`) holds any `ssh ... kill|pkill|killall|systemctl kill|pelagos stop|kill|restart|rm` for confirmation. Verify with `ps -o pid,args -p <PID>` in a SEPARATE command (the PID column of `pelagos ps` is the compose supervisor, not the container), and prefer `systemctl restart <owning unit>`. Monitoring config changes on nazgul go through `pelagos/apply-config.sh` (see `~/Projects/orgfiles/home-network/monitoring.md`).
+**Never signal or stop a process on a node or nazgul without verifying the target first.** A Bash hook (`scripts/claude-hooks/guard-remote-kill.sh`) holds any `ssh ... kill|pkill|killall|systemctl kill|pelagos stop|kill|restart|rm` for confirmation. Verify with `ps -o pid,args -p <PID>` in a SEPARATE command (the PID column of `pelagos ps` is the container's parent, an intermediate `pelagos` process whose command line reads `pelagos compose up ...`, not the workload: signalling it kills the container), and prefer `systemctl restart <owning unit>`. Monitoring config changes on nazgul go through `pelagos/apply-config.sh` (see `~/Projects/orgfiles/home-network/monitoring.md`).
 
 ## Scripts
 
