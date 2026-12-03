@@ -64,8 +64,40 @@ prototype controller and measured on a six-node cluster, so the quantities behin
 
 | Question | Kata | KubeVirt | What moved |
 |---|:-:|:-:|---|
-| C1, failure blast radius | 3 to **2** | 4 | Past about 25 per node, running control planes fail too (7 of 7 sweeps that went past 24) |
+| C1, failure blast radius (**provisional**, see [the weakness below](#sec-weakness)) | 3 to **2** | 4 | Past about 25 per node, running control planes fail too (7 of 7 sweeps that went past 24) |
 | D2, silent-failure risk | 4 | 2 to **3** | A silently stopped component was detected through readiness; only the API server is probed |
+
+## A known weakness of this comparison {#sec-weakness}
+
+*Added 2026-12-03, to be revised when a better design exists.*
+
+**The two backends that produced the measurements were built before anyone reviewed how each runtime works, and the tests were built around
+those designs.** Each design should have been examined first (how the runtime allocates guest memory, what it does at capacity, what admission
+control and accounting the controller needs), and the tests designed from that. They were not. The measurements are real, but they describe
+the designs as built, not the best that either technology can do.
+
+What the record shows for Kata:
+
+- The prototype's Kata backend is a thin layer over the plain-pod backend: one `RuntimeClass`, a memory limit of 4 times the request, and the
+  node install script's defaults. The design and plan documents never mention `shared_fs`, `file_mem_backend`, huge pages or
+  `RuntimeClass.overhead`. The memory backing was first looked at after the density sweeps had failed.
+- Kata's runtime starts each microVM with its guest RAM as a file in the host's `/dev/shm` (`memory-backend-file`, `share=on`; observed on a
+  live QEMU process), a consequence of the default `shared_fs = "virtio-fs"`. The runtime-rs configuration has no setting for where that file
+  lives. That part is Kata's design [M]; what the controller does about it is ours.
+- The "25 control planes per node, then a node-wide collapse" result is therefore the behaviour of **Kata with default settings and no admission
+  cap**. It is not a limit of Kata. Raising the tmpfs cap moved it to 36.
+
+What this does to the paper:
+
+- **C1 for Kata (scored 2) is provisional.** If a sized tmpfs, a per-node cap and a declared `RuntimeClass.overhead` avoid the collapse, the
+  score returns to 3 or better and the sensitivity crossover moves back toward 5 times.
+- **The comparison is uneven.** KubeVirt's 12 per node is the scheduler's limit under the memory requests chosen, was never pushed past, and its
+  backend had no more design review than Kata's. Neither side is shown at its best.
+- **Untried for Kata:** `shared_fs = none`, huge pages, a different VMM (Cloud Hypervisor, Firecracker), the Go runtime's `file_mem_backend`,
+  applying `RuntimeClass.overhead`, and an admission cap. None of these has been tested.
+
+Next step: a design review of each backend before further testing, then tests built from it, then a re-score. Until then the footprint figures are
+valid for the configurations measured, and the verdicts in the scorecard and decision guide should be read as provisional.
 
 ## Scope and stipulations
 
@@ -785,7 +817,7 @@ with the score unchanged (A1, B1, B2, C2, and the evidence for D2 and D3).
 | B1 | What our controller must build | 4 | 2 | [M] non-test Go lines: Kata 104 (a layer over Plain), KubeVirt 757 plus guest agent and manifest 599, plus a guest-image pipeline |
 | B2 | Guest OS lifecycle | 4 | 2 | [M] KubeVirt needs a guest image per Kubernetes version; Kata uses the upstream images by tag |
 | B3 | Coupling to the runtime | 2 | 4 | [S] needs shim v2 host vs needs devices and paths only |
-| C1 | Failure blast radius | 2 | 4 | [M] Kata at its per-node limit fails node-wide, taking Ready control planes down (7 of 7 sweeps past 24), plus the pelagos#659 cold-start failure; KubeVirt stops at Pending (not pushed past 12) |
+| C1 | Failure blast radius (**provisional**, [see](#sec-weakness)) | 2 | 4 | [M] Kata at its per-node limit fails node-wide, taking Ready control planes down (7 of 7 sweeps past 24), plus the pelagos#659 cold-start failure; KubeVirt stops at Pending (not pushed past 12) |
 | C2 | HA and self-healing | 4 | 3 | [M] drills: Kata kill recovery 2 to 6 s, 0 to 2 failed requests; KubeVirt evacuation on eviction, kill recovery 33 s, 0 failed requests |
 | C3 | Upgrade and rollback safety | 3 | 3 | [I] even: node-by-node machinery rollout and simple pod rollout vs per-VM canaries and snapshots |
 | D1 | Visibility in standard tooling | 5 | 2 | [S] kubectl works vs launcher-only |
