@@ -51,25 +51,26 @@ not required (see the [decision guide](#sec-decision)).
 *Revised 2026-12-02. The first version of this paper was almost entirely inference. Since then both designs were built as backends of a
 prototype controller and measured on a six-node cluster, so the quantities behind the scorecard (footprint, density, recovery, code size) are now [M]; the structural reasoning is still [S] and [I].*
 
-- **Under equal weights Kata scores 41 and KubeVirt 35.** Kata leads because it is lighter and simpler to build. That lead is thinner than
+- **Under equal weights Kata scores 42 and KubeVirt 35.** Kata leads because it is lighter and simpler to build. That lead is thinner than
   first scored (42 to 34), and it depends on one assumption: that the target runtime hosts shim v2, which containerd does.
-- **Two scores moved on measurement** (below). Ten did not; six of those now rest on measurements rather than inference.
-- **KubeVirt overtakes Kata only if runtime coupling counts more than 4 times a typical criterion** (it was 5 times). See
+- **One score moved on measurement** (below; KubeVirt D2, 2 to 3). Kata's C1 went to 2 on the default configuration and returned to 3 once the Kata design was reviewed and configured (2026-12-03). Ten others did not move; six of those now rest on measurements rather than inference.
+- **KubeVirt overtakes Kata only if runtime coupling counts more than 4.5 times a typical criterion** (it was 5 times in the first version). See
   [sensitivity](#sec-sensitivity).
-- **Kata has a failure mode the first version missed.** Its guest memory lives in a node tmpfs (`/dev/shm`); at the default size a node
-  holds 25 control planes and, past that, the already-running ones fail too. It is fixable, and the [decision guide](#sec-decision) lists the
-  prerequisites.
+- **Kata has a failure mode the first version missed, and it is closable.** Its guest memory lives in a node tmpfs (`/dev/shm`); at the default
+  size a node holds 25 control planes and, past that, the already-running ones fail too. With the tmpfs sized (70% of RAM), the VM's memory
+  declared as `RuntimeClass` overhead and a per-node slot cap below the tmpfs capacity, 32 ran clean and the 33rd was refused by the scheduler; with
+  the cap set too high the same failure returned at 38 ([M], one node, idle). The [decision guide](#sec-decision) lists the prerequisites.
 - **Measured footprint, one control plane:** Kata 609 MiB and 16 s to Ready; KubeVirt 854 MiB and 45 s; plain pod 265 MiB and 10 s. CPU
   under load is about the same for the two VM designs.
 
 | Question | Kata | KubeVirt | What moved |
 |---|:-:|:-:|---|
-| C1, failure blast radius (**provisional**, see [the weakness below](#sec-weakness)) | 3 to **2** | 4 | Past about 25 per node, running control planes fail too (7 of 7 sweeps that went past 24) |
+| C1, failure blast radius | 3 (was 3, **2** on the default configuration) | 4 | Default Kata: past about 25 per node running control planes fail too (7 of 7 sweeps). Configured Kata with a slot cap: refused at the cap, no collapse; cap set too high: collapse returns |
 | D2, silent-failure risk | 4 | 2 to **3** | A silently stopped component was detected through readiness; only the API server is probed |
 
 ## A known weakness of this comparison {#sec-weakness}
 
-*Added 2026-12-03, to be revised when a better design exists.*
+*Added 2026-12-03. Updated the same day: the Kata design review and test are done (below); the KubeVirt review is not.*
 
 **The two backends that produced the measurements were built before anyone reviewed how each runtime works, and the tests were built around
 those designs.** Each design should have been examined first (how the runtime allocates guest memory, what it does at capacity, what admission
@@ -89,15 +90,19 @@ What the record shows for Kata:
 
 What this does to the paper:
 
-- **C1 for Kata (scored 2) is provisional.** If a sized tmpfs, a per-node cap and a declared `RuntimeClass.overhead` avoid the collapse, the
-  score returns to 3 or better and the sensitivity crossover moves back toward 5 times.
-- **The comparison is uneven.** KubeVirt's 12 per node is the scheduler's limit under the memory requests chosen, was never pushed past, and its
+- **C1 for Kata was provisional, and is now re-scored.** The design review (Arcology `docs/kata-design-review.md`) was done and option A tested
+  (`docs/results/kata-option-a.md`): with a sized tmpfs, declared overhead and a slot cap, 32 control planes ran clean and the 33rd was refused;
+  with 48 slots (above what the tmpfs holds) 36 fit and at 38 running control planes were lost. So the failure is closable by configuration, and
+  C1 returns to 3. It is not a 4: the cap's correctness depends on the touched memory per microVM staying near 600 MB, the tmpfs is shared by
+  everything on the node, and the cold-start failure (pelagos#659) is separate.
+- **The comparison is still uneven.** KubeVirt's 12 per node is the scheduler's limit under the memory requests chosen, was never pushed past, and its
   backend had no more design review than Kata's. Neither side is shown at its best.
-- **Untried for Kata:** `shared_fs = none`, huge pages, a different VMM (Cloud Hypervisor, Firecracker), the Go runtime's `file_mem_backend`,
-  applying `RuntimeClass.overhead`, and an admission cap. None of these has been tested.
+- **Tried for Kata:** a sized tmpfs, declared overhead and a slot cap (option A, above). **Documented, not run:** `shared_fs = none` with
+  containerd's EROFS snapshotter (option B; needs containerd 2.2 or newer, which the Pelagos lab is not; by source reading Secrets and ConfigMaps
+  still reach the guest). **Not tried:** huge pages, a different VMM (Cloud Hypervisor, Dragonball), the Go runtime's `file_mem_backend`.
 
-Next step: a design review of each backend before further testing, then tests built from it, then a re-score. Until then the footprint figures are
-valid for the configurations measured, and the verdicts in the scorecard and decision guide should be read as provisional.
+Next step: the same design review for the KubeVirt backend (memory request sizing, `virt-launcher` overhead, behaviour past 12 per node), then a
+re-score. Until then the Kata figures are for a configured Kata and the KubeVirt figures are for an unreviewed KubeVirt.
 
 ## Scope and stipulations
 
@@ -530,7 +535,7 @@ Kata's guest is minimal by design; KubeVirt's is whatever the VM's owner brings.
 | CPU idle / under load | 38 / 188 m | 67 / 220 m | 74 / 228 m |
 | Request latency p99 | 25 ms | 29 ms | 30 ms |
 | Time to Ready | 10 s | 16 s | 45 s |
-| Control planes per node | 73 by CPU request | 25 by default, 36 with a larger `/dev/shm` | 12 by memory request |
+| Control planes per node | 73 by CPU request | 25 by default; 32 clean with the sized configuration (36 is the tmpfs limit at 70%) | 12 by memory request |
 
 The gap is **1.5 times in memory, none in CPU under load, and 3 times in time to Ready**: smaller than "minimal guest versus full OS" suggested for
 memory and CPU, larger for start time and for how many fit on a node. Two further findings: Kata's `RuntimeClass` declared no overhead, so its
@@ -598,7 +603,10 @@ controller fault affects VM scheduling while running VMs keep running) [I].
 **What measurement added [M].** The expected Kata failure was start-time and node-scoped. The measured one is worse: each microVM's memory is a
 file in the node's `/dev/shm`, which by default is capped at half the RAM. Past about 25 control planes per node (36 with the cap raised to
 70%) the tmpfs fills and **control planes that were already Ready fail too**; this reproduced in every sweep that went past 24 (seven of seven).
-The cause is understood and configurable, so the score reflects today's default and could rise with a larger tmpfs or an admission cap.
+The cause is configurable, and was configured on 2026-12-03 [M]: with the tmpfs at 70%, `RuntimeClass.overhead` of 320 Mi, 50 m CPU and one slot, and
+32 slots, 32 control planes ran clean and the 33rd to 36th stayed Pending (no collapse); with 48 slots the tmpfs filled at 36 and at 38 running
+control planes were lost (the VMM exited with status 255; the signal itself was not seen). So Kata's failure at capacity is a scheduler refusal when
+configured and a node-wide loss when the cap is set too high. Kata's own default overhead for CPU (250 m) was about 8 times the measured VM cost (about 30 m).
 KubeVirt at its limit stops at Pending ("Insufficient memory"), 12 per node, with no collapse seen (never pushed past that point). Separately,
 a Kata cold-start failure on the Pelagos runtime (pelagos#659) took a node's Kata control planes down for 2.5 hours after a boot.
 
@@ -807,17 +815,17 @@ Scores are ordinal judgments from 1 to 5 (5 is best for the operator), **propose
 reviewers to challenge**. Even where the basis is measured, the score is a judgment about what the measurement means. Each carries its
 evidence label.
 
-**What changed since the first version** (the full table follows): two scores, as in the [summary](#sec-purpose); six bases moved from [I] to [M]
+**What changed since the first version** (the full table follows): one score (KubeVirt D2), as in the [summary](#sec-purpose), and Kata's C1, which dropped to 2 on the default configuration and returned to 3 after the design review; six bases moved from [I] to [M]
 with the score unchanged (A1, B1, B2, C2, and the evidence for D2 and D3).
 
 | | Sub-criterion | Kata | KubeVirt | Basis |
 |-----|------------------------|:----------:|:-------------:|------------------------------------------------|
-| A1 | Per-control-plane overhead | 4 | 2 | [M] idle 609 vs 854 MiB, under light load 628 vs 918 MiB, ready 16 vs 45 s; CPU about equal; capacity 25 per node (36 with a larger `/dev/shm`) vs 12 |
+| A1 | Per-control-plane overhead | 4 | 2 | [M] idle 609 vs 854 MiB, under light load 628 vs 918 MiB, ready 16 vs 45 s; CPU about equal; capacity 32 per node configured (25 default) vs 12 |
 | A2 | Platform footprint | 4 | 2 | [S] RuntimeClass + per-node shim vs operator, 4 components, ~19 CRDs |
 | B1 | What our controller must build | 4 | 2 | [M] non-test Go lines: Kata 104 (a layer over Plain), KubeVirt 757 plus guest agent and manifest 599, plus a guest-image pipeline |
 | B2 | Guest OS lifecycle | 4 | 2 | [M] KubeVirt needs a guest image per Kubernetes version; Kata uses the upstream images by tag |
 | B3 | Coupling to the runtime | 2 | 4 | [S] needs shim v2 host vs needs devices and paths only |
-| C1 | Failure blast radius (**provisional**, [see](#sec-weakness)) | 2 | 4 | [M] Kata at its per-node limit fails node-wide, taking Ready control planes down (7 of 7 sweeps past 24), plus the pelagos#659 cold-start failure; KubeVirt stops at Pending (not pushed past 12) |
+| C1 | Failure blast radius | 3 | 4 | [M] Kata default: node-wide loss at the tmpfs limit (7 of 7 sweeps past 24, scored 2); configured (sized tmpfs, overhead, slot cap): refused at the cap, 32 clean, but the loss returns if the cap is set too high, the tmpfs is shared, and pelagos#659 is separate (so 3); KubeVirt stops at Pending (not pushed past 12; not design-reviewed) |
 | C2 | HA and self-healing | 4 | 3 | [M] drills: Kata kill recovery 2 to 6 s, 0 to 2 failed requests; KubeVirt evacuation on eviction, kill recovery 33 s, 0 failed requests |
 | C3 | Upgrade and rollback safety | 3 | 3 | [I] even: node-by-node machinery rollout and simple pod rollout vs per-VM canaries and snapshots |
 | D1 | Visibility in standard tooling | 5 | 2 | [S] kubectl works vs launcher-only |
@@ -826,17 +834,17 @@ with the score unchanged (A1, B1, B2, C2, and the evidence for D2 and D3).
 | D4 | Mitigation toolbox | 3 | 4 | [I] reschedule/rollback vs restart/migrate/snapshot/console |
 | | **A. Weight** (sum of A1-A2) | 8 | 4 | |
 | | **B. Complexity** (sum of B1-B3) | 10 | 8 | |
-| | **C. Reliability** (sum of C1-C3) | 9 | 10 | |
+| | **C. Reliability** (sum of C1-C3) | 10 | 10 | |
 | | **D. Debugging** (sum of D1-D4) | 14 | 13 | |
-| | **Total (equal weights)** | **41** | **35** | |
+| | **Total (equal weights)** | **42** | **35** | |
 
-Totals went from 42 / 34 to 41 / 35. These are proposals for the reviewers; the reasoning for each score is in the Arcology repository,
+Totals went from 42 / 34 to 42 / 35 (Kata's C1 went down to 2 and back to 3). These are proposals for the reviewers; the reasoning for each score is in the Arcology repository,
 `docs/results/scorecard-rescore.md` (with `light-load.md`, `density-plain-kubevirt.md` and `pool-sweep.md`).
 
 **A caution on A1.** The score gap (4 against 2) is larger than the measured memory gap (1.5 times) and CPU gap (none) alone would justify. It
 holds because Kata fits about twice as many control planes per node at default settings and starts three times faster. A reviewer who wants
-the score to track memory alone could defend 4 against 3, which would move the totals to 41 / 36 and the crossover in the chart below from 4 times
-to about 3.5.
+the score to track memory alone could defend 4 against 3, which would move the totals to 42 / 36 and the crossover in the chart below from 4.5 times
+to 4.
 
 **How to read it.** Under equal weights Kata scores higher, mainly because the Weight and
 Complexity families structurally favour a lighter design. KubeVirt's strengths show up in
@@ -851,13 +859,13 @@ table above:
 
 | Weighting | Kata | KubeVirt | Leads |
 |---|:-:|:-:|---|
-| Equal weights | 41 | 35 | Kata |
-| Runtime coupling (B3) counts 3x | 45 | 43 | Kata |
-| Runtime coupling (B3) counts 4x | 47 | 47 | Tie |
-| Runtime coupling (B3) counts 5x | 49 | 51 | KubeVirt |
-| Ignore Weight (A) | 33 | 31 | Kata |
-| Reliability and debugging only (C + D) | 23 | 23 | Tie |
-| Mitigation toolbox (D4) counts 5x | 53 | 51 | Kata |
+| Equal weights | 42 | 35 | Kata |
+| Runtime coupling (B3) counts 3x | 46 | 43 | Kata |
+| Runtime coupling (B3) counts 4x | 48 | 47 | Kata |
+| Runtime coupling (B3) counts 5x | 50 | 51 | KubeVirt |
+| Ignore Weight (A) | 34 | 31 | Kata |
+| Reliability and debugging only (C + D) | 24 | 23 | Kata |
+| Mitigation toolbox (D4) counts 5x | 54 | 51 | Kata |
 
 ```mermaid
 ---
@@ -870,17 +878,17 @@ xychart-beta
     title "Total score as B3 counts for more"
     x-axis "B3 counts as N typical sub-criteria" ["1x", "2x", "3x", "4x", "5x"]
     y-axis "Total score" 30 --> 55
-    line [41, 43, 45, 47, 49]
+    line [42, 44, 46, 48, 50]
     line [35, 39, 43, 47, 51]
 ```
 
-*Green: Kata. Black: KubeVirt. The lines cross at 4 times. Before the re-score the crossing was at 5 times.*
+*Green: Kata. Black: KubeVirt. The lines cross at 4.5 times (the first version of the scorecard crossed at 5; with Kata's C1 at 2 it crossed at 4).*
 
 The most consequential finding is that **KubeVirt overtakes Kata only if runtime coupling
-(B3) counts more than 4 times a typical sub-criterion** (they tie at exactly 4). That is plausible when the
+(B3) counts more than 4.5 times a typical sub-criterion** (they tie at 4.5). That is plausible when the
 management cluster's runtime cannot host shim v2, and implausible when it is containerd or
 CRI-O. The target runs containerd, so the case that would flip the result does not apply
-to it. No other scenario tested flips the result, though the reliability-and-debugging view is now a tie.
+to it. No other scenario tested flips the result.
 
 ## What the scorecard does not cover {#sec-notcovered}
 
@@ -955,7 +963,7 @@ choice (PKI rotation, upgrade orchestration, datastore isolation) looks small an
   detected [M]; components that probe does not cover are not.
 - **Node-level blast radius (Kata).** One bad node-level change can affect all Kata pods
   that share the changed artifacts on a node [I]. Measured [M]: at the default `/dev/shm` size, going past about 25 control planes on a node
-  failed the Ready ones too, and a cold-start failure took a node's Kata control planes down for 2.5 hours (pelagos#659).
+  failed the Ready ones too (with a slot cap below the tmpfs capacity the scheduler refused instead; with the cap set too high the loss returned), and a cold-start failure took a node's Kata control planes down for 2.5 hours (pelagos#659).
 - **Network overhead (Kata).** Bridging pod networking into the VM may cost performance
   [?].
 
@@ -983,8 +991,8 @@ replace the most contested ones with measurements:
 
 # Decision guide {#sec-decision}
 
-The scorecard still leans Kata under equal weights (41 to 35), but the lead is thinner than it was: KubeVirt overtakes Kata when runtime
-coupling counts more than 4 times a typical sub-criterion, and the reliability-and-debugging view is a tie. That is not a recommendation by
+The scorecard still leans Kata under equal weights (42 to 35), but the lead is thinner than it was: KubeVirt overtakes Kata when runtime
+coupling counts more than 4.5 times a typical sub-criterion, and Reliability is a tie. That is not a recommendation by
 itself: the scores are ordinal judgments and the unscored factors (team familiarity, ecosystem, isolation strength) cut in both directions.
 What the evidence now supports are decision rules.
 
@@ -994,7 +1002,7 @@ What the evidence now supports are decision rules.
 |---|---|---|---|
 | Memory idle / under load | 265 / 296 MiB | 609 / 628 MiB | 854 / 918 MiB |
 | Time to Ready | 10 s | 16 s | 45 s |
-| Control planes per node | 73 by CPU request (nearer 55 by use under load) | 25 by default, 36 with a 70% `/dev/shm`, then a node-wide collapse | 12 by memory request (about 28 by use) |
+| Control planes per node | 73 by CPU request (nearer 55 by use under load) | 25 by default; 32 with the sized configuration (tmpfs limit 36), refused by the scheduler at the cap | 12 by memory request (about 28 by use) |
 | Separate kernel per control plane | no | yes | yes |
 
 For the target, the shim v2 condition below is met, and both technologies are already operated elsewhere, so neither the runtime nor the
@@ -1005,10 +1013,11 @@ For the target, the shim v2 condition below is met, and both technologies are al
 - **Choose Kata** if a VM boundary is required, the target runtime hosts shim v2 (or can be made to), operators value staying in the `kubectl`
   workflow, and per-instance weight and start time matter (about 1.5 times lighter than KubeVirt in memory, 3 times faster to Ready). **Only with
   these in place**, because of what the measurements showed:
-  1. size the guest-memory tmpfs (`/dev/shm`) for the number of control planes per node, at about 600 to 650 MB each plus headroom, or cap the
-     number per node below that; when it fills, the node's Ready control planes fail with it;
-  2. declare `RuntimeClass.overhead` (about 350 MiB for memory) so the scheduler counts the microVM, which it does not today (pods use 1.8 times what
-     they request);
+  1. size the guest-memory tmpfs (`/dev/shm`) for the number of control planes per node, at about 600 to 650 MB each plus headroom, **and** cap
+     the number per node below that (tested: 70% of RAM, 32 slots as an extended resource carried in the `RuntimeClass` overhead; 36 is the limit);
+     when the tmpfs fills, the node's Ready control planes fail with it, so keep an alert on its use;
+  2. declare `RuntimeClass.overhead` (tested: 320 MiB memory, 50 m CPU, one slot; Kata's own CPU default of 250 m is about 8 times too high for
+     this workload) so the scheduler counts the microVM (without it pods use 1.8 times what they request);
   3. keep the memory-limit factor at 4 until a heavier load run says otherwise;
   4. treat pelagos#659 (the cold-start failure) as a known risk on the Pelagos runtime until it is closed.
 - **Choose KubeVirt** if the target runtime cannot host shim v2 and will not change, if operators prefer VM semantics (console, snapshots,
@@ -1199,9 +1208,11 @@ VMs, not pods:
 - Does the target management cluster run more than one API server?
 - Where is the one-pool datastore limit? The sweep reached 136 idle control planes with flat latency and stopped on node capacity, not on the
   pool; its behaviour at several hundred tenants, and under load, is unmeasured. Tail latency stepped up at about 50 tenants without a cause found.
-- Which system call fails when the Kata guest-memory tmpfs fills? The collapse is reproducible but the failing call (SIGBUS or ENOSPC) was not
-  observed.
-- Does declaring `RuntimeClass.overhead` for Kata fix scheduler accounting without side effects? It is recommended, not applied or tested.
+- Which system call fails when the Kata guest-memory tmpfs fills? The failure is reproducible (the VMM exits with status 255) but the failing call
+  (SIGBUS or ENOSPC) was not observed, in either configuration.
+- Does the slot cap hold under heavy load, when guests touch more than the 600 MB seen at light load? Not measured; the cap assumes a fixed figure.
+- Does Kata without virtio-fs (option B, EROFS snapshotter on containerd 2.2 or newer) remove the shared tmpfs and cost less memory? Documented from
+  source, not run: the lab's runtime is not containerd.
 - Do the Kata findings hold on a different runtime (the density and cold-start results are QEMU under Pelagos)?
 - What is Kata's network overhead for hosted control plane traffic?
 - Has KubeVirt TDX support landed upstream since November 2025? Has CoCo moved past CNCF
