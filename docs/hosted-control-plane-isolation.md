@@ -101,8 +101,14 @@ What this does to the paper:
   containerd's EROFS snapshotter (option B; needs containerd 2.2 or newer, which the Pelagos lab is not; by source reading Secrets and ConfigMaps
   still reach the guest). **Not tried:** huge pages, a different VMM (Cloud Hypervisor, Dragonball), the Go runtime's `file_mem_backend`.
 
-Next step: the same design review for the KubeVirt backend (memory request sizing, `virt-launcher` overhead, behaviour past 12 per node), then a
-re-score. Until then the Kata figures are for a configured Kata and the KubeVirt figures are for an unreviewed KubeVirt.
+The KubeVirt review is now written (Arcology `docs/kubevirt-design-review.md`) and nothing in it has been run. It found the same shape of gap: the backend
+sizes the guest at 384 MiB plus 4 times the components' requests (1792 MiB) and sets no memory request, so KubeVirt requests the whole guest plus its own
+overhead (2072 MiB) while a control plane uses 854 to 918 MiB. **The 12 per node is the scheduler's arithmetic under that sizing, not a hardware limit**
+(16 GiB was free), and KubeVirt's documented options (a request below the guest size, `memoryOvercommit`, a smaller guest) were never considered. They
+trade the scheduler refusal for node memory pressure, so they need a cap and a test past the limit, as Kata did.
+
+Next step: test the main KubeVirt option (a request near measured use, a cap, a sweep past it), then re-score. Until then the Kata figures are for a
+configured Kata and the KubeVirt figures are for an unreviewed KubeVirt, so **the 12 against 32 per node comparison is not yet fair**.
 
 ## Scope and stipulations
 
