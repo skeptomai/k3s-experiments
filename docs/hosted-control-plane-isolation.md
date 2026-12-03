@@ -1,7 +1,7 @@
 ---
 title: "Replacing Kamaji's Hosted Control Planes"
 subtitle: "Kata Containers vs KubeVirt: decision analysis"
-date: "2026-11-22 (draft for review)"
+date: "2026-11-22; revised 2026-12-02 with measurements (draft for review)"
 toc: true
 toc-depth: 1
 toc-title: "Contents"
@@ -42,6 +42,31 @@ This paper scores the two against four criteria (weight, complexity, reliability
 resilience in operations, and incident debugging and mitigation) and lays out the data
 behind the scores so that any reader can check it. **It takes no side.**
 
+A third option, **plain pods** (a control plane in an ordinary pod, no VM), was built and measured alongside the other two as a
+reference baseline. It is not scored; it shows what each VM layer costs and is the right choice when a separate kernel per control plane is
+not required (see the [decision guide](#sec-decision)).
+
+## Summary of findings
+
+*Revised 2026-12-02. The first version of this paper was almost entirely inference. Since then both designs were built as backends of a
+prototype controller and measured on a six-node cluster, so the quantities behind the scorecard (footprint, density, recovery, code size) are now [M]; the structural reasoning is still [S] and [I].*
+
+- **Under equal weights Kata scores 41 and KubeVirt 35.** Kata leads because it is lighter and simpler to build. That lead is thinner than
+  first scored (42 to 34), and it depends on one assumption: that the target runtime hosts shim v2, which containerd does.
+- **Two scores moved on measurement** (below). Ten did not; six of those now rest on measurements rather than inference.
+- **KubeVirt overtakes Kata only if runtime coupling counts more than 4 times a typical criterion** (it was 5 times). See
+  [sensitivity](#sec-sensitivity).
+- **Kata has a failure mode the first version missed.** Its guest memory lives in a node tmpfs (`/dev/shm`); at the default size a node
+  holds 25 control planes and, past that, the already-running ones fail too. It is fixable, and the [decision guide](#sec-decision) lists the
+  prerequisites.
+- **Measured footprint, one control plane:** Kata 609 MiB and 16 s to Ready; KubeVirt 854 MiB and 45 s; plain pod 265 MiB and 10 s. CPU
+  under load is about the same for the two VM designs.
+
+| Question | Kata | KubeVirt | What moved |
+|---|:-:|:-:|---|
+| C1, failure blast radius | 3 to **2** | 4 | Past about 25 per node, running control planes fail too (7 of 7 sweeps that went past 24) |
+| D2, silent-failure risk | 4 | 2 to **3** | A silently stopped component was detected through readiness; only the API server is probed |
+
 ## Scope and stipulations
 
 - **In scope:** choosing between Kata and KubeVirt as the isolation layer for hosted control
@@ -70,17 +95,18 @@ behind the scores so that any reader can check it. **It takes no side.**
 
 ## Evidence labels
 
-Most of the analysis is inference, so every claim of consequence carries a label:
+Much of the analysis is still inference, so every claim of consequence carries a label:
 
 - **[S]**: from a cited source or product documentation.
-- **[M]**: measured in a throwaway test (`experiments/35-kubevirt-secret-propagation/` and
-  `experiments/36-kata-secret-propagation/`, a single run each) or observed working in an experiment on this cluster
-  (`experiments/34-spire-openbao-secrets/`).
+- **[M]**: measured or observed working on this cluster: the Secret-propagation tests
+  (`experiments/35-kubevirt-secret-propagation/` and `experiments/36-kata-secret-propagation/`, a single run each), the SPIRE experiment
+  (`experiments/34-spire-openbao-secrets/`), and the Arcology prototype's density, light-load, drill and pool measurements (Arcology repository,
+  `docs/results/`; see [Appendix E](#app-sources)).
 - **[I]**: inference from general knowledge. Not measured or tested here.
 - **[?]**: unverified or open; listed in [Appendix D](#app-open).
 
-Overhead figures are estimates. Apart from the two Secret-propagation tests and the SPIRE-to-OpenBao
-experiment marked [M], nothing in this paper was measured, and the [validation plan](#sec-spike) is how that would change.
+Every [M] is one cluster, one hardware class and (mostly) light load; none is a production figure. Anything unlabelled in the background and
+design sections is [S] or [I] as the surrounding text says, and the [validation plan](#sec-spike) records what is still unmeasured.
 
 # Decision criteria {#sec-criteria}
 
@@ -447,8 +473,7 @@ controllers and the node.
 ## A. Weight {#sec-weight}
 
 Both put a VM under each unit. The overhead difference is **what is inside the VM and what
-manages it**, not the VM itself. All figures are estimates [I] (Kata's ~50-100 MB per pod
-is a published estimate for Kata 3.x); nothing was measured.
+manages it**, not the VM itself. The structural comparison below is [S] and [I]; the measured footprint follows it.
 
 | | Kata microVM | KubeVirt VM |
 |---|---|---|
@@ -465,16 +490,34 @@ The gap is a default, not a law. A stripped-down Linux guest in KubeVirt shrinks
 overhead a lot, and Kata with QEMU is not free (a VMM process and guest kernel per pod).
 Kata's guest is minimal by design; KubeVirt's is whatever the VM's owner brings.
 
+**Measured [M]** (one-replica control plane, one at a time, 90 s idle then 240 s at 40 requests per second, three runs each, zero errors):
+
+| Per control plane | Plain pod (reference) | Kata | KubeVirt |
+|---|---|---|---|
+| Memory idle / under load | 265 / 296 MiB | 609 / 628 MiB | 854 / 918 MiB |
+| CPU idle / under load | 38 / 188 m | 67 / 220 m | 74 / 228 m |
+| Request latency p99 | 25 ms | 29 ms | 30 ms |
+| Time to Ready | 10 s | 16 s | 45 s |
+| Control planes per node | 73 by CPU request | 25 by default, 36 with a larger `/dev/shm` | 12 by memory request |
+
+The gap is **1.5 times in memory, none in CPU under load, and 3 times in time to Ready**: smaller than "minimal guest versus full OS" suggested for
+memory and CPU, larger for start time and for how many fit on a node. Two further findings: Kata's `RuntimeClass` declared no overhead, so its
+pods used 1.8 times the memory they requested; and under even light load a plain pod used 1.4 times its CPU request, so ceilings computed
+from requests or idle figures are optimistic. Basis: Arcology `docs/results/light-load.md` and `density-plain-kubevirt.md`.
+
 ## B. Complexity {#sec-complexity}
 
 **B1, what our controller must build.** With Kata, the controller writes the same resources
 as for plain pods plus one field. With KubeVirt it writes VM-level resources and must also
 supply everything the guest needs to bootstrap (images, cloud-init, PKI injection). See
-[how a control plane gets created](#sec-chain).
+[how a control plane gets created](#sec-chain). Measured [M] in the prototype's non-test Go: the Kata backend is 104 lines on top of the
+plain backend's 362; the KubeVirt backend is 757 lines plus a guest agent (424), a manifest (79) and an agent command (96), and needs a guest
+image pipeline.
 
 **B2, guest OS lifecycle.** With Kata the guest kernel ships with the Kata install and is
 patched per node by the operator. With KubeVirt the OS inside every control plane VM is
-built, patched and kept consistent by whoever owns the images.
+built, patched and kept consistent by whoever owns the images. Measured [M]: KubeVirt needed a guest image per Kubernetes version with pinned
+checksums; Kata ran the upstream control-plane images by tag.
 
 **B3, coupling to the runtime.** This is structural and differs sharply:
 
@@ -520,10 +563,18 @@ easily vary per VM (staged rollouts, a canary image), though if every control pl
 one standard image the exposure is the same. KubeVirt's controllers are cluster-wide (a
 controller fault affects VM scheduling while running VMs keep running) [I].
 
+**What measurement added [M].** The expected Kata failure was start-time and node-scoped. The measured one is worse: each microVM's memory is a
+file in the node's `/dev/shm`, which by default is capped at half the RAM. Past about 25 control planes per node (36 with the cap raised to
+70%) the tmpfs fills and **control planes that were already Ready fail too**; this reproduced in every sweep that went past 24 (seven of seven).
+The cause is understood and configurable, so the score reflects today's default and could rise with a larger tmpfs or an admission cap.
+KubeVirt at its limit stops at Pending ("Insufficient memory"), 12 per node, with no collapse seen (never pushed past that point). Separately,
+a Kata cold-start failure on the Pelagos runtime (pelagos#659) took a node's Kata control planes down for 2.5 hours after a boot.
+
 **C2, HA and self-healing.** Kata control planes are replicated stateless pods: a drained
 or failed node reschedules them and replicas cover the gap [I]. KubeVirt control planes
 get availability from multiple VMs per control plane, or from VM restart or live
-migration; each VM carries a full OS, so the same redundancy costs more [I].
+migration; each VM carries a full OS, so the same redundancy costs more [I]. Measured [M] by killing a replica under 40 requests per second: Kata
+recovered in 2 to 6 s with 0 to 2 failed requests; KubeVirt in 33 s with none; a plain pod in 2 s. Eviction on KubeVirt becomes a live evacuation.
 
 **C3, upgrade and rollback safety.** Kata: the control plane rolls like any Deployment;
 machinery changes roll node by node (e.g. a `kata-deploy` DaemonSet), with canaries by node
@@ -559,7 +610,8 @@ normal case the operator never thinks about the VM. KubeVirt's machinery is API-
 platform faults leave traces in launcher and `virt-handler` pod logs, VMI conditions and
 events, and the guest console, all reachable with standard tooling (D3).
 KubeVirt makes the VM an everyday concern: the launcher pod can be Running while the guest
-is hung or still booting, so without guest-aware probes Kubernetes shows healthy; guest OS
+is hung or still booting, so without guest-aware probes Kubernetes shows healthy (measured [M]: with the API server's `/readyz` as the VM's
+readiness, a silently stopped component was detected, though a stopped scheduler or controller manager is not what that probes); guest OS
 patching becomes routine across every control plane VM; and a bad apiserver flag means
 getting into the guest, not editing a pod spec.
 
@@ -720,7 +772,11 @@ call to a kubelet [I]. This is not scored.
 # Scorecard {#sec-scorecard}
 
 Scores are ordinal judgments from 1 to 5 (5 is best for the operator), **proposed for
-reviewers to challenge**. They are not measurements. Each carries its evidence label.
+reviewers to challenge**. Even where the basis is measured, the score is a judgment about what the measurement means. Each carries its
+evidence label.
+
+**What changed since the first version** (the full table follows): two scores, as in the [summary](#sec-purpose); six bases moved from [I] to [M]
+with the score unchanged (A1, B1, B2, C2, and the evidence for D2 and D3).
 
 | | Sub-criterion | Kata | KubeVirt | Basis |
 |-----|------------------------|:----------:|:-------------:|------------------------------------------------|
@@ -742,9 +798,13 @@ reviewers to challenge**. They are not measurements. Each carries its evidence l
 | | **D. Debugging** (sum of D1-D4) | 14 | 13 | |
 | | **Total (equal weights)** | **41** | **35** | |
 
-**Revised 2026-12-02 with the M14 measurements.** Two scores changed (C1 Kata 3 to 2, D2 KubeVirt 2 to 3), and the basis of A1, B1, B2, C2, D2 and
-D3 moved from [I] to [M]; the totals went from 42 / 34 to 41 / 35. These are proposals for the reviewers; the evidence and the reasoning for each
-is in the Arcology repository, `docs/results/scorecard-rescore.md` (with `light-load.md`, `density-plain-kubevirt.md` and `pool-sweep.md`).
+Totals went from 42 / 34 to 41 / 35. These are proposals for the reviewers; the reasoning for each score is in the Arcology repository,
+`docs/results/scorecard-rescore.md` (with `light-load.md`, `density-plain-kubevirt.md` and `pool-sweep.md`).
+
+**A caution on A1.** The score gap (4 against 2) is larger than the measured memory gap (1.5 times) and CPU gap (none) alone would justify. It
+holds because Kata fits about twice as many control planes per node at default settings and starts three times faster. A reviewer who wants
+the score to track memory alone could defend 4 against 3, which would move the totals to 41 / 36 and the crossover in the chart below from 4 times
+to about 3.5.
 
 **How to read it.** Under equal weights Kata scores higher, mainly because the Weight and
 Complexity families structurally favour a lighter design. KubeVirt's strengths show up in
@@ -767,8 +827,25 @@ table above:
 | Reliability and debugging only (C + D) | 23 | 23 | Tie |
 | Mitigation toolbox (D4) counts 5x | 53 | 51 | Kata |
 
+```mermaid
+---
+config:
+  themeVariables:
+    xyChart:
+      plotColorPalette: "#76B900, #000000"
+---
+xychart-beta
+    title "Total score as B3 counts for more"
+    x-axis "B3 counts as N typical sub-criteria" ["1x", "2x", "3x", "4x", "5x"]
+    y-axis "Total score" 30 --> 55
+    line [41, 43, 45, 47, 49]
+    line [35, 39, 43, 47, 51]
+```
+
+*Green: Kata. Black: KubeVirt. The lines cross at 4 times. Before the re-score the crossing was at 5 times.*
+
 The most consequential finding is that **KubeVirt overtakes Kata only if runtime coupling
-(B3) counts more than 4 times a typical sub-criterion** (they tie at exactly 4; the paper first said 5, before the M14 re-score). That is plausible when the
+(B3) counts more than 4 times a typical sub-criterion** (they tie at exactly 4). That is plausible when the
 management cluster's runtime cannot host shim v2, and implausible when it is containerd or
 CRI-O. The target runs containerd, so the case that would flip the result does not apply
 to it. No other scenario tested flips the result, though the reliability-and-debugging view is now a tie.
@@ -798,6 +875,7 @@ These could matter and are not scored. Reviewers should decide whether to add th
 | Hardware | Hardware virtualization (KVM) on those nodes | Hardware virtualization (KVM) on those nodes |
 | Node provisioning | Install shim, guest kernel and image, and RuntimeClass on each node | None beyond the runtime |
 | In-cluster install | RuntimeClass (and usually a `kata-deploy` DaemonSet) | `virt-operator`, its components and CRDs |
+| Node memory | A `/dev/shm` sized for the guests (about 600 to 650 MB per control plane), and `RuntimeClass.overhead` declared [M] | Memory requests sized for the whole VM (about 850 to 920 MiB) |
 | Storage | A path for etcd or a database that tolerates the VM storage layer | A shared RWX storage class if live migration is wanted |
 | Guest images | None to build | An OS image per control plane, built and patched |
 
@@ -841,9 +919,11 @@ choice (PKI rotation, upgrade orchestration, datastore isolation) looks small an
   kubelet's Secret sync (57 to 78 s measured) [M]. Whether the
   real control plane components reload certificates on change is a separate question [?].
 - **Silent failure (KubeVirt).** A Running launcher pod with a dead guest is invisible to
-  Kubernetes without guest-aware probes [I].
+  Kubernetes without guest-aware probes [I]. With the API server's `/readyz` wired as the VM's readiness, a silently stopped component was
+  detected [M]; components that probe does not cover are not.
 - **Node-level blast radius (Kata).** One bad node-level change can affect all Kata pods
-  that share the changed artifacts on a node [I].
+  that share the changed artifacts on a node [I]. Measured [M]: at the default `/dev/shm` size, going past about 25 control planes on a node
+  failed the Ready ones too, and a cold-start failure took a node's Kata control planes down for 2.5 hours (pelagos#659).
 - **Network overhead (Kata).** Bridging pod networking into the VM may cost performance
   [?].
 
@@ -852,11 +932,11 @@ choice (PKI rotation, upgrade orchestration, datastore isolation) looks small an
 Most scores are inferences. A short joint spike, run jointly by people with different backgrounds, would
 replace the most contested ones with measurements:
 
-1. **Overhead (A1):** run N hosted control plane pods under each design; record memory, CPU
-   and start-up time per control plane.
+1. **Overhead (A1):** done for one control plane at idle and light load, and for per-node density (Arcology M14). Still open: heavy load, many
+   tenants under load, and KubeVirt pushed past its scheduler limit.
 2. **etcd latency (risks):** run the same etcd load under each; compare fsync latency.
-3. **Failure injection (C1, C2, D2):** kill the shim or VMM, hang the guest, drain a node,
-   and record what Kubernetes shows and how long recovery takes.
+3. **Failure injection (C1, C2, D2):** partly done: replica kill and eviction drills for both, a silent-component stop for KubeVirt, and the
+   Kata capacity collapse. Still open: a real node drain, a hung guest, and a killed shim or VMM.
 4. **Debugging exercise (D1, D3, D4):** plant an apiserver misconfiguration under each
    design; time how long operators with different backgrounds take to find and fix it.
 5. **Certificate rotation (C3, risks):** done for KubeVirt delivery (experiment 35) and for Kata
@@ -870,8 +950,6 @@ replace the most contested ones with measurements:
    change the result and it does not. Nothing further to do unless the runtime changes.
 
 # Decision guide {#sec-decision}
-
-*Revised 2026-12-02 with the M14 measurements (Arcology repository, `docs/results/`).*
 
 The scorecard still leans Kata under equal weights (41 to 35), but the lead is thinner than it was: KubeVirt overtakes Kata when runtime
 coupling counts more than 4 times a typical sub-criterion, and the reliability-and-debugging view is a tie. That is not a recommendation by
@@ -911,8 +989,9 @@ For the target, the shim v2 condition below is met, and both technologies are al
 past the `/dev/shm` limit on a different runtime (the finding is from QEMU under Pelagos), KubeVirt pushed past its scheduler limit to see whether it
 degrades gracefully, or a different weighting of runtime coupling.
 
-**Next steps:** have reviewers agree the weights and any added criteria; confirm the target runtime (item 6); apply the Kata prerequisites above
-and re-run the Kata density sweep; run the heavier-load and many-tenant measurement; then re-score again.
+**Next steps:** have reviewers agree the weights and any added criteria; apply the Kata prerequisites above and re-run the Kata density sweep;
+run the heavier-load and many-tenant measurement; then re-score again. The target runtime is settled (containerd, shim v2), so it is no longer
+an open item.
 
 # Appendix A: Terminology {-#app-terms}
 
@@ -1086,6 +1165,12 @@ VMs, not pods:
 - ~~Does the target management cluster's runtime host shim v2?~~ Answered: yes, containerd
   with runc (requester-stated [S]). See [5.2](#sec-complexity) and the validation plan.
 - Does the target management cluster run more than one API server?
+- Where is the one-pool datastore limit? The sweep reached 136 idle control planes with flat latency and stopped on node capacity, not on the
+  pool; its behaviour at several hundred tenants, and under load, is unmeasured. Tail latency stepped up at about 50 tenants without a cause found.
+- Which system call fails when the Kata guest-memory tmpfs fills? The collapse is reproducible but the failing call (SIGBUS or ENOSPC) was not
+  observed.
+- Does declaring `RuntimeClass.overhead` for Kata fix scheduler accounting without side effects? It is recommended, not applied or tested.
+- Do the Kata findings hold on a different runtime (the density and cold-start results are QEMU under Pelagos)?
 - What is Kata's network overhead for hosted control plane traffic?
 - Has KubeVirt TDX support landed upstream since November 2025? Has CoCo moved past CNCF
   sandbox? (Background only.)
@@ -1105,6 +1190,9 @@ VMs, not pods:
 - [KubeVirt: disks and volumes](https://kubevirt.io/user-guide/storage/disks_and_volumes/)
 - [KubeVirt: ContainerPath volumes](https://kubevirt.io/user-guide/storage/containerpath_volumes/)
 - `experiments/36-kata-secret-propagation/` (this repository): Secret rotation reaching a Kata pod
+- Arcology repository (`~/Projects/arcology`), `docs/results/`: `density-plain-kubevirt.md` (per-node density, runs A to F), `light-load.md`,
+  `pool-sweep.md`, `scorecard-rescore.md` and `scorecard-evidence.md` (the criterion-by-criterion basis), and the A9 drill logs
+  `hack/lab/results/drills-20261202-*.txt`; harness in `hack/lab/`
 - [Kata design: inotify and watchable mounts](https://github.com/kata-containers/kata-containers/blob/main/docs/design/inotify.md)
 - [vCluster: Kamaji vs vCluster (vendor)](https://www.vcluster.com/blog/kamaji-vs-vcluster-kubernetes-scaling)
 - [Kamaji: tenant control plane](https://kamaji.clastix.io/concepts/tenant-control-plane/)
