@@ -724,23 +724,27 @@ reviewers to challenge**. They are not measurements. Each carries its evidence l
 
 | | Sub-criterion | Kata | KubeVirt | Basis |
 |-----|------------------------|:----------:|:-------------:|------------------------------------------------|
-| A1 | Per-control-plane overhead | 4 | 2 | [I] minimal guest vs full OS |
+| A1 | Per-control-plane overhead | 4 | 2 | [M] idle 609 vs 854 MiB, under light load 628 vs 918 MiB, ready 16 vs 45 s; CPU about equal; capacity 25 per node (36 with a larger `/dev/shm`) vs 12 |
 | A2 | Platform footprint | 4 | 2 | [S] RuntimeClass + per-node shim vs operator, 4 components, ~19 CRDs |
-| B1 | What our controller must build | 4 | 2 | [I] plain-pod resources + one field vs VM resources + guest bootstrap |
-| B2 | Guest OS lifecycle | 4 | 2 | [I] kernel managed per node vs OS patched in every VM |
+| B1 | What our controller must build | 4 | 2 | [M] non-test Go lines: Kata 104 (a layer over Plain), KubeVirt 757 plus guest agent and manifest 599, plus a guest-image pipeline |
+| B2 | Guest OS lifecycle | 4 | 2 | [M] KubeVirt needs a guest image per Kubernetes version; Kata uses the upstream images by tag |
 | B3 | Coupling to the runtime | 2 | 4 | [S] needs shim v2 host vs needs devices and paths only |
-| C1 | Failure blast radius | 3 | 4 | [I] uniform guest artifacts, node-scoped and felt mostly at (re)start, vs guest image can vary per VM; VMM shared in both |
-| C2 | HA and self-healing | 4 | 3 | [I] replicated stateless pods vs multi-VM or migration |
+| C1 | Failure blast radius | 2 | 4 | [M] Kata at its per-node limit fails node-wide, taking Ready control planes down (7 of 7 sweeps past 24), plus the pelagos#659 cold-start failure; KubeVirt stops at Pending (not pushed past 12) |
+| C2 | HA and self-healing | 4 | 3 | [M] drills: Kata kill recovery 2 to 6 s, 0 to 2 failed requests; KubeVirt evacuation on eviction, kill recovery 33 s, 0 failed requests |
 | C3 | Upgrade and rollback safety | 3 | 3 | [I] even: node-by-node machinery rollout and simple pod rollout vs per-VM canaries and snapshots |
 | D1 | Visibility in standard tooling | 5 | 2 | [S] kubectl works vs launcher-only |
-| D2 | Silent-failure risk | 4 | 2 | [I] per-component probes vs wrapper alive, guest dead |
-| D3 | Diagnosing platform faults | 2 | 4 | [I] machinery outside the API (node access, shim logs) vs launcher and handler logs, VMI conditions and console via the API |
+| D2 | Silent-failure risk | 4 | 3 | [M] KubeVirt: a silently stopped component was detected through readiness; only the API server's `/readyz` is probed |
+| D3 | Diagnosing platform faults | 2 | 4 | [M] for Kata (#659 needed node-level volatile evidence and capture scripts), [I] for KubeVirt |
 | D4 | Mitigation toolbox | 3 | 4 | [I] reschedule/rollback vs restart/migrate/snapshot/console |
 | | **A. Weight** (sum of A1-A2) | 8 | 4 | |
 | | **B. Complexity** (sum of B1-B3) | 10 | 8 | |
-| | **C. Reliability** (sum of C1-C3) | 10 | 10 | |
-| | **D. Debugging** (sum of D1-D4) | 14 | 12 | |
-| | **Total (equal weights)** | **42** | **34** | |
+| | **C. Reliability** (sum of C1-C3) | 9 | 10 | |
+| | **D. Debugging** (sum of D1-D4) | 14 | 13 | |
+| | **Total (equal weights)** | **41** | **35** | |
+
+**Revised 2026-12-02 with the M14 measurements.** Two scores changed (C1 Kata 3 to 2, D2 KubeVirt 2 to 3), and the basis of A1, B1, B2, C2, D2 and
+D3 moved from [I] to [M]; the totals went from 42 / 34 to 41 / 35. These are proposals for the reviewers; the evidence and the reasoning for each
+is in the Arcology repository, `docs/results/scorecard-rescore.md` (with `light-load.md`, `density-plain-kubevirt.md` and `pool-sweep.md`).
 
 **How to read it.** Under equal weights Kata scores higher, mainly because the Weight and
 Complexity families structurally favour a lighter design. KubeVirt's strengths show up in
@@ -755,19 +759,19 @@ table above:
 
 | Weighting | Kata | KubeVirt | Leads |
 |---|:-:|:-:|---|
-| Equal weights | 42 | 34 | Kata |
-| Runtime coupling (B3) counts 3x | 46 | 42 | Kata |
-| Runtime coupling (B3) counts 5x | 50 | 50 | Tie |
-| Runtime coupling (B3) counts 6x | 52 | 54 | KubeVirt |
-| Ignore Weight (A) | 34 | 30 | Kata |
-| Reliability and debugging only (C + D) | 24 | 22 | Kata |
-| Mitigation toolbox (D4) counts 5x | 54 | 50 | Kata |
+| Equal weights | 41 | 35 | Kata |
+| Runtime coupling (B3) counts 3x | 45 | 43 | Kata |
+| Runtime coupling (B3) counts 4x | 47 | 47 | Tie |
+| Runtime coupling (B3) counts 5x | 49 | 51 | KubeVirt |
+| Ignore Weight (A) | 33 | 31 | Kata |
+| Reliability and debugging only (C + D) | 23 | 23 | Tie |
+| Mitigation toolbox (D4) counts 5x | 53 | 51 | Kata |
 
 The most consequential finding is that **KubeVirt overtakes Kata only if runtime coupling
-(B3) counts more than 5 times a typical sub-criterion** (they tie at exactly 5). That is plausible when the
+(B3) counts more than 4 times a typical sub-criterion** (they tie at exactly 4; the paper first said 5, before the M14 re-score). That is plausible when the
 management cluster's runtime cannot host shim v2, and implausible when it is containerd or
 CRI-O. The target runs containerd, so the case that would flip the result does not apply
-to it. No other scenario tested flips the result.
+to it. No other scenario tested flips the result, though the reliability-and-debugging view is now a tie.
 
 ## What the scorecard does not cover {#sec-notcovered}
 
@@ -867,25 +871,48 @@ replace the most contested ones with measurements:
 
 # Decision guide {#sec-decision}
 
-The scorecard leans Kata under equal weights, and the margin shrinks to nothing only when
-runtime coupling dominates. That is not a recommendation: most scores are inferred, and the
-unscored factors (team familiarity, ecosystem, isolation strength) cut in both directions.
-What the evidence supports are decision rules:
+*Revised 2026-12-02 with the M14 measurements (Arcology repository, `docs/results/`).*
 
-For the target, the shim v2 condition below is met, and both technologies are already
-operated elsewhere, so neither the runtime nor the "already operated" argument separates
-the two.
+The scorecard still leans Kata under equal weights (41 to 35), but the lead is thinner than it was: KubeVirt overtakes Kata when runtime
+coupling counts more than 4 times a typical sub-criterion, and the reliability-and-debugging view is a tie. That is not a recommendation by
+itself: the scores are ordinal judgments and the unscored factors (team familiarity, ecosystem, isolation strength) cut in both directions.
+What the evidence now supports are decision rules.
 
-- **Choose Kata** if the target runtime hosts shim v2 (or can be made to), operators value
-  staying in the `kubectl` workflow, and per-instance weight and guest-OS patching are
-  concerns.
-- **Choose KubeVirt** if the target runtime cannot host shim v2 and will not change, if
-  operators prefer VM semantics (console, snapshots, migration) for incident response, or
-  if the platform is already operated for other VM workloads.
-- **Either is defensible** otherwise. The validation plan should break the tie.
+**Measured footprint, for orientation** (one-replica control plane, 12-core 32 GB node, light load of 40 requests per second):
 
-**Next steps:** have reviewers agree the weights and any added criteria; confirm the
-target runtime (item 6); run the validation plan; then re-score with measurements.
+| | Plain pods (reference, not scored) | Kata | KubeVirt |
+|---|---|---|---|
+| Memory idle / under load | 265 / 296 MiB | 609 / 628 MiB | 854 / 918 MiB |
+| Time to Ready | 10 s | 16 s | 45 s |
+| Control planes per node | 73 by CPU request (nearer 55 by use under load) | 25 by default, 36 with a 70% `/dev/shm`, then a node-wide collapse | 12 by memory request (about 28 by use) |
+| Separate kernel per control plane | no | yes | yes |
+
+For the target, the shim v2 condition below is met, and both technologies are already operated elsewhere, so neither the runtime nor the
+"already operated" argument separates the two.
+
+- **Choose Plain pods** when the goal is density and a shared host kernel is acceptable for the tenants. It is the densest and the simplest;
+  its gaps (no security context, no per-tenant network policy, no default limits) are in the backend and are listed in `docs/plain-hardening-gaps.md`.
+- **Choose Kata** if a VM boundary is required, the target runtime hosts shim v2 (or can be made to), operators value staying in the `kubectl`
+  workflow, and per-instance weight and start time matter (about 1.5 times lighter than KubeVirt in memory, 3 times faster to Ready). **Only with
+  these in place**, because of what the measurements showed:
+  1. size the guest-memory tmpfs (`/dev/shm`) for the number of control planes per node, at about 600 to 650 MB each plus headroom, or cap the
+     number per node below that; when it fills, the node's Ready control planes fail with it;
+  2. declare `RuntimeClass.overhead` (about 350 MiB for memory) so the scheduler counts the microVM, which it does not today (pods use 1.8 times what
+     they request);
+  3. keep the memory-limit factor at 4 until a heavier load run says otherwise;
+  4. treat pelagos#659 (the cold-start failure) as a known risk on the Pelagos runtime until it is closed.
+- **Choose KubeVirt** if the target runtime cannot host shim v2 and will not change, if operators prefer VM semantics (console, snapshots,
+  migration) for incident response, if the platform is already operated for other VM workloads, or if a node-wide collapse at capacity is not
+  acceptable. It costs about 1.5 times Kata's memory, starts in 45 s, and replacing a VM takes 1.5 to 3 minutes, which sets the pace of upgrades
+  and certificate rotation.
+- **Either VM runtime is defensible** otherwise. A mixed fleet is reasonable, because the choice is one block in the control plane's spec.
+
+**What would change this guidance:** a heavier or many-tenant load measurement (every number above is for one tenant at light load), a Kata run
+past the `/dev/shm` limit on a different runtime (the finding is from QEMU under Pelagos), KubeVirt pushed past its scheduler limit to see whether it
+degrades gracefully, or a different weighting of runtime coupling.
+
+**Next steps:** have reviewers agree the weights and any added criteria; confirm the target runtime (item 6); apply the Kata prerequisites above
+and re-run the Kata density sweep; run the heavier-load and many-tenant measurement; then re-score again.
 
 # Appendix A: Terminology {-#app-terms}
 
