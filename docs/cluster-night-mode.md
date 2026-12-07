@@ -228,10 +228,11 @@ scripts/silence-alerts.sh on 4h
 # Check silence state
 scripts/silence-alerts.sh status
 
-# Disable nightly automation temporarily (on nazgul, as root)
-ssh root@nazgul.taildd208.ts.net "crontab -l > /etc/cluster-scheduler/crontab.default; crontab -r"
+# Pause nightly automation (on nazgul, as root) -- see "Operating the schedule" below BEFORE using this.
+# Safe form: only removes the crontab, and only if the saved copy exists and holds the tick line.
+ssh root@nazgul.taildd208.ts.net "grep -q scheduler-tick /etc/cluster-scheduler/crontab.default && crontab -r"
 
-# Re-enable
+# Resume
 ssh root@nazgul.taildd208.ts.net "crontab /etc/cluster-scheduler/crontab.default"
 ```
 
@@ -350,6 +351,91 @@ grep). Rewritten the same day against the override-file model described
 above, and verified end-to-end (including the already-passed and
 already-up fallback paths, and that a rejected past-time request doesn't
 clobber an existing valid override) before being considered done.
+
+## Operating the schedule: status, one-off times, skipping a night, pausing, resuming
+
+*Written 2026-12-02 after a mistake (an agent told the owner a shutdown would run when the automation
+was in fact paused). Everything here was read from the scripts and from nazgul; items marked
+**untried** were not exercised.*
+
+### The moving parts, in the order they matter
+
+1. **The switch: nazgul's root crontab.** The whole schedule runs from ONE cron line on nazgul:
+   `* * * * * /etc/cluster-scheduler/scheduler-tick.sh >> /var/log/cluster-scheduler.log 2>&1`.
+   If root's crontab does not contain it, **nothing ever shuts down or starts the cluster**, whatever
+   else is on disk. The saved copy of the line is `/etc/cluster-scheduler/crontab.default`.
+2. **The clock: `scheduler-tick.sh`**, run every minute. It computes today's date and the time in
+   `America/Los_Angeles`, and fires each action inside a 5-minute window:
+   shutdown 21:00 to 21:04 (`night-off.sh`), startup 05:00 to 05:04 (`morning-on.sh`),
+   a descheduler alert 05:20 to 05:24.
+3. **Fire-once markers:** before firing, the tick compares today's date with the marker file
+   (`.last-night-off`, `.last-morning-on`, `.last-descheduler-alert`). If it holds today's date the
+   action is skipped; otherwise it writes today's date and fires. The markers are how it fires once
+   per day, not once per minute of the window.
+4. **One-off overrides:** `/etc/cluster-scheduler/.override-night-off` and `.override-morning-on`, each
+   one line `YYYY-MM-DD HH:MM`. If the date is today the window becomes that `HH:MM` for 5 minutes
+   instead of the default. A stale override is deleted lazily the next time a tick checks it.
+
+### What the two skills actually do
+
+`cluster-shutdown-at HH:MM` runs `set-shutdown-time.sh`; `cluster-startup-at HH:MM` runs
+`set-startup-time.sh`. Both SSH to nazgul. (The `SKILL.md` files used to describe a crontab
+rewrite; that mechanism was replaced on 2026-10-11 and they were corrected on 2026-12-02.)
+
+- **They only write the override file.** They do **not** check that the automation is on, and they do
+  **not** run anything now. If the crontab is empty, the override is inert.
+- **Shutdown:** refuses if `HH:MM` is not later than now; otherwise writes `"$TODAY HH:MM"` to
+  `.override-night-off`. It can only move *tonight's* shutdown. There is **no cancel option**, and the
+  latest accepted time is 23:59.
+- **Startup:** if `HH:MM` is still ahead today, writes `"$TODAY HH:MM"` to `.override-morning-on`. If it
+  has already passed, it writes nothing, reads the Kasa outlets, and **starts the cluster immediately
+  if any node is off**. Consequence: asking in the evening for "startup at 07:30" does **not** schedule
+  tomorrow morning (07:30 has already passed today), and if the cluster is off it will power it on now.
+  Neither script can set a time for tomorrow.
+- **Status:** `scripts/cluster-scheduler/get-schedule.sh` (also shown by the `check-cluster-health`
+  skill) prints the effective times from the override files and the defaults. **It does not look at
+  the crontab, so it reports "standard 21:00" even while the automation is paused.** Treat its output
+  as "what the schedule would be if the tick were running".
+
+### How to check whether the automation is actually on
+
+```
+ssh root@nazgul.taildd208.ts.net 'crontab -l; echo ---; ls -la /etc/cluster-scheduler; cat /etc/cluster-scheduler/.last-night-off /etc/cluster-scheduler/.last-morning-on; cat /etc/cluster-scheduler/.override-night-off /etc/cluster-scheduler/.override-morning-on 2>/dev/null'
+```
+
+On means `crontab -l` prints the tick line. "no crontab for root" means paused. The last-fired dates in
+the markers show when it last ran (`.last-night-off` 2026-11-26 and `.last-morning-on` 2026-11-27
+were the last values seen on 2026-12-02, consistent with a pause after the first cold-start night).
+
+### Recipes
+
+| Goal | What to do | Notes |
+|---|---|---|
+| Shut down tonight at a later time | `cluster-shutdown-at HH:MM` | only if the automation is ON; confirm the time with the owner; today only; latest 23:59 |
+| Not shut down tonight, automation on | **untried:** write today's date into the marker: `ssh root@nazgul.taildd208.ts.net 'TZ=America/Los_Angeles date +%Y-%m-%d > /etc/cluster-scheduler/.last-night-off'` | from reading `fire_once_per_day`; tomorrow's date differs, so the shutdown resumes tomorrow by itself. Verify with a test on a quiet night before relying on it |
+| Not shut down for several nights | pause the automation (next row) | remember to resume |
+| Pause everything (no shutdown, no startup) | `ssh root@nazgul.taildd208.ts.net "grep -q scheduler-tick /etc/cluster-scheduler/crontab.default && crontab -r"` | the guard matters: **never** `crontab -l > crontab.default` while the crontab is already empty, because that overwrites the only saved copy of the tick line with nothing (an older version of this page said to do that) |
+| Resume | `ssh root@nazgul.taildd208.ts.net "crontab /etc/cluster-scheduler/crontab.default"`, then `crontab -l` to confirm | see the timing note below |
+| Start the cluster now (it is off) | `cluster-startup-at HH:MM` with a time that has already passed, or `scripts/cluster-morning-on.sh` | the first checks the Kasa outlets and does nothing if all six nodes are on |
+| Power off now, gracefully | `scripts/shutdown-cluster.sh` | not `cluster-kasa-outlet.py off all`, which skips the drain |
+| See what the schedule is | `get-schedule.sh`, then the check above | `get-schedule.sh` alone can mislead (it ignores the crontab) |
+
+**Timing when resuming.** The tick acts only inside its windows, and the markers decide whether
+today's action has already fired. If you resume during 21:00 to 21:04 and the marker is not today's
+date, the shutdown fires that minute. If you resume at 21:30 it does not fire tonight (the window is
+over) and the first shutdown is tomorrow 21:00. The morning window works the same way (05:00 to 05:04).
+Any override left over from a pause is honoured if it is dated today, so a stale-looking
+`.override-night-off` can still fire tonight if you resume before its time.
+
+### Rules for whoever (human or agent) changes the schedule
+
+- **Read the real state first** (the check above). Never describe the schedule from the skill text
+  or from `get-schedule.sh` alone.
+- **"Postpone" is ambiguous.** Ask whether it means a later time (which one) or no shutdown tonight.
+  Do not choose a time for the owner.
+- **Say what was done and what it means,** including "the automation is paused, so this changes
+  nothing" when that is the case.
+- A pause is a state that persists silently. Record when and why it was paused, and who resumes it.
 
 ## History
 
