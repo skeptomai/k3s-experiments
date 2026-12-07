@@ -1183,8 +1183,7 @@ untrusted host or cluster admin.
 - **Peer pods:** variant for clouds without nested virtualization. The `kata-remote`
   runtime class creates the pod VM as a separate cloud instance instead of nesting it.
 - **Recent (2026):** OpenShift sandboxed containers 1.12 + Trustee 1.1 (April 2026) added
-  bare metal and AI workload support, plus GPU attestation via NVIDIA NRAS with Trustee
-  proxying.
+  bare metal and AI workload support, plus GPU attestation through Trustee.
 
 **KubeVirt's separate confidential track** is a different mechanism and applies to full
 VMs, not pods:
