@@ -53,7 +53,7 @@ prototype controller and measured on a six-node cluster, so the quantities behin
 
 - **Under equal weights Kata scores 42 and KubeVirt 35.** Kata leads because it is lighter and simpler to build. That lead is thinner than
   first scored (42 to 34), and it depends on one assumption: that the target runtime hosts shim v2, which containerd does.
-- **One score moved on measurement** (below; KubeVirt D2, 2 to 3). Kata's C1 went to 2 on the default configuration and returned to 3 once the Kata design was reviewed and configured (2026-12-03). Ten others did not move; six of those now rest on measurements rather than inference.
+- **One score moved on measurement** (below; KubeVirt D2, 2 to 3). Kata's C1 went to 2 on the default configuration and returned to 3 once the Kata design was reviewed and configured (2026-12-03). Re-examined on 2026-12-09 for the Pelagos 0.65.120 guard, it stays 3. Ten others did not move; six of those now rest on measurements rather than inference.
 - **KubeVirt overtakes Kata only if runtime coupling counts more than 4.5 times a typical criterion** (it was 5 times in the first version). See
   [sensitivity](#sec-sensitivity).
 - **Kata has a failure mode the first version missed, and it is closable.** Its guest memory lives in a node tmpfs (`/dev/shm`); at the default
@@ -63,13 +63,13 @@ prototype controller and measured on a six-node cluster, so the quantities behin
   *Update 2026-12-09:* Pelagos 0.65.120 added an admission guard that refuses a Kata sandbox when the node's free `/dev/shm` is below the pod's
   memory limit (or 640 MiB) plus 256 MiB. At the default size a node then admitted 23 control planes and refused the 24th, with no collapse and the
   running ones unaffected ([M], one node, idle, 2026-12-05). The collapse described here is therefore the behaviour of Pelagos before 0.65.120. The
-  shared tmpfs, its sizing and the cold-start failure (pelagos#659) remain, and the scores below have not been re-scored for the guard.
+  shared tmpfs, its sizing and the cold-start failure (pelagos#659) remain. Re-scored on 2026-12-09: Kata's C1 stays 3 (see the [scorecard](#sec-scorecard)); no other score moves.
 - **Measured footprint, one control plane:** Kata 609 MiB and 16 s to Ready; KubeVirt 854 MiB and 45 s; plain pod 265 MiB and 10 s. CPU
   under load is about the same for the two VM designs.
 
 | Question | Kata | KubeVirt | What moved |
 |---|:-:|:-:|---|
-| C1, failure blast radius | 3 (was 3, **2** on the default configuration) | 4 | Default Kata: past about 25 per node running control planes fail too (7 of 7 sweeps). Configured Kata with a slot cap: refused at the cap, no collapse; cap set too high: collapse returns |
+| C1, failure blast radius | 3 (was 3, **2** on the default configuration) | 4 | Default Kata on Pelagos before 0.65.120: past about 25 per node running control planes fail too (7 of 7 sweeps). From 0.65.120 the runtime refuses instead (23 Ready, 24th refused), so 3 on both the default and the configured setup. Configured Kata with a slot cap: refused at the cap, no collapse; cap set too high: collapse returns |
 | D2, silent-failure risk | 4 | 2 to **3** | A silently stopped component was detected through readiness; only the API server is probed |
 
 ## A known weakness of this comparison {#sec-weakness}
@@ -99,7 +99,11 @@ What this does to the paper:
   (`docs/results/kata-option-a.md`): with a sized tmpfs, declared overhead and a slot cap, 32 control planes ran clean and the 33rd was refused;
   with 48 slots (above what the tmpfs holds) 36 fit and at 38 running control planes were lost. So the failure is closable by configuration, and
   C1 returns to 3. It is not a 4: the cap's correctness depends on the touched memory per microVM staying near 600 MB, the tmpfs is shared by
-  everything on the node, and the cold-start failure (pelagos#659) is separate.
+  everything on the node, and the cold-start failure (pelagos#659) is separate. **Re-examined on 2026-12-09 for the Pelagos 0.65.120 guard: still 3.** The
+  guard turns the default-size collapse into a clean refusal, so the 2 for the default configuration no longer applies to that runtime version. It does
+  not earn a 4, because the guard checks free space when a sandbox is created (guests that touch more memory later are not covered, and it was
+  tested on one node with idle control planes), the tmpfs is still shared by everything on the node, and pelagos#659 is still open. A 4 would need the
+  guard shown to hold under heavy guest load and #659 closed.
 - **The comparison is still uneven.** KubeVirt's 12 per node is the scheduler's limit under the memory requests chosen, was never pushed past, and its
   backend had no more design review than Kata's. Neither side is shown at its best.
 - **Tried for Kata:** a sized tmpfs, declared overhead and a slot cap (option A, above). **Documented, not run:** `shared_fs = none` with
@@ -828,7 +832,7 @@ Scores are ordinal judgments from 1 to 5 (5 is best for the operator), **propose
 reviewers to challenge**. Even where the basis is measured, the score is a judgment about what the measurement means. Each carries its
 evidence label.
 
-**What changed since the first version** (the full table follows): one score (KubeVirt D2), as in the [summary](#sec-purpose), and Kata's C1, which dropped to 2 on the default configuration and returned to 3 after the design review; six bases moved from [I] to [M]
+**What changed since the first version** (the full table follows): one score (KubeVirt D2), as in the [summary](#sec-purpose), and Kata's C1, which dropped to 2 on the default configuration, returned to 3 after the design review, and stayed 3 when re-examined for the Pelagos 0.65.120 guard (2026-12-09); six bases moved from [I] to [M]
 with the score unchanged (A1, B1, B2, C2, and the evidence for D2 and D3).
 
 | | Sub-criterion | Kata | KubeVirt | Basis |
@@ -838,7 +842,7 @@ with the score unchanged (A1, B1, B2, C2, and the evidence for D2 and D3).
 | B1 | What our controller must build | 4 | 2 | [M] non-test Go lines: Kata 104 (a layer over Plain), KubeVirt 757 plus guest agent and manifest 599, plus a guest-image pipeline |
 | B2 | Guest OS lifecycle | 4 | 2 | [M] KubeVirt needs a guest image per Kubernetes version; Kata uses the upstream images by tag |
 | B3 | Coupling to the runtime | 2 | 4 | [S] needs shim v2 host vs needs devices and paths only |
-| C1 | Failure blast radius | 3 | 4 | [M] Kata default: node-wide loss at the tmpfs limit (7 of 7 sweeps past 24, scored 2); configured (sized tmpfs, overhead, slot cap): refused at the cap, 32 clean, but the loss returns if the cap is set too high, the tmpfs is shared, and pelagos#659 is separate (so 3); KubeVirt stops at Pending (not pushed past 12; not design-reviewed) |
+| C1 | Failure blast radius | 3 | 4 | [M] Kata default on Pelagos before 0.65.120: node-wide loss at the tmpfs limit (7 of 7 sweeps past 24, scored 2); from 0.65.120 the runtime refuses a sandbox when free `/dev/shm` is low (23 Ready, 24th refused, no collapse, one node, idle); configured (sized tmpfs, overhead, slot cap): refused at the cap, 32 clean, but the loss returns if the cap is set too high; still 3 and not 4: the guard checks at admission only (untested under heavy guest load), the tmpfs is shared, and pelagos#659 is open; KubeVirt stops at Pending (not pushed past 12; not design-reviewed) |
 | C2 | HA and self-healing | 4 | 3 | [M] drills: Kata kill recovery 2 to 6 s, 0 to 2 failed requests; KubeVirt evacuation on eviction, kill recovery 33 s, 0 failed requests |
 | C3 | Upgrade and rollback safety | 3 | 3 | [I] even: node-by-node machinery rollout and simple pod rollout vs per-VM canaries and snapshots |
 | D1 | Visibility in standard tooling | 5 | 2 | [S] kubectl works vs launcher-only |
@@ -851,7 +855,7 @@ with the score unchanged (A1, B1, B2, C2, and the evidence for D2 and D3).
 | | **D. Debugging** (sum of D1-D4) | 14 | 13 | |
 | | **Total (equal weights)** | **42** | **35** | |
 
-Totals went from 42 / 34 to 42 / 35 (Kata's C1 went down to 2 and back to 3). These are proposals for the reviewers; the reasoning for each score is in the Arcology repository,
+Totals went from 42 / 34 to 42 / 35 (Kata's C1 went down to 2 and back to 3). The 2026-12-09 re-examination for the Pelagos 0.65.120 guard left every score and total unchanged. These are proposals for the reviewers; the reasoning for each score is in the Arcology repository,
 `docs/results/scorecard-rescore.md` (with `light-load.md`, `density-plain-kubevirt.md` and `pool-sweep.md`).
 
 **A caution on A1.** The score gap (4 against 2) is larger than the measured memory gap (1.5 times) and CPU gap (none) alone would justify. It
