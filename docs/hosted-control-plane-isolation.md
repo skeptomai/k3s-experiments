@@ -1,7 +1,7 @@
 ---
 title: "Replacing Kamaji's Hosted Control Planes"
 subtitle: "Kata Containers vs KubeVirt: decision analysis"
-date: "2026-11-22; revised 2026-12-02 with measurements (draft for review)"
+date: "2026-11-22; revised 2026-12-02 with measurements; corrected 2026-12-09 (draft for review)"
 toc: true
 toc-depth: 1
 toc-title: "Contents"
@@ -60,6 +60,10 @@ prototype controller and measured on a six-node cluster, so the quantities behin
   size a node holds 25 control planes and, past that, the already-running ones fail too. With the tmpfs sized (70% of RAM), the VM's memory
   declared as `RuntimeClass` overhead and a per-node slot cap below the tmpfs capacity, 32 ran clean and the 33rd was refused by the scheduler; with
   the cap set too high the same failure returned at 38 ([M], one node, idle). The [decision guide](#sec-decision) lists the prerequisites.
+  *Update 2026-12-09:* Pelagos 0.65.120 added an admission guard that refuses a Kata sandbox when the node's free `/dev/shm` is below the pod's
+  memory limit (or 640 MiB) plus 256 MiB. At the default size a node then admitted 23 control planes and refused the 24th, with no collapse and the
+  running ones unaffected ([M], one node, idle, 2026-12-05). The collapse described here is therefore the behaviour of Pelagos before 0.65.120. The
+  shared tmpfs, its sizing and the cold-start failure (pelagos#659) remain, and the scores below have not been re-scored for the guard.
 - **Measured footprint, one control plane:** Kata 609 MiB and 16 s to Ready; KubeVirt 854 MiB and 45 s; plain pod 265 MiB and 10 s. CPU
   under load is about the same for the two VM designs.
 
@@ -86,7 +90,8 @@ What the record shows for Kata:
   live QEMU process), a consequence of the default `shared_fs = "virtio-fs"`. The runtime-rs configuration has no setting for where that file
   lives. That part is Kata's design [M]; what the controller does about it is ours.
 - The "25 control planes per node, then a node-wide collapse" result is therefore the behaviour of **Kata with default settings and no admission
-  cap**. It is not a limit of Kata. Raising the tmpfs cap moved it to 36.
+  cap**. It is not a limit of Kata. Raising the tmpfs cap moved it to 36. Pelagos 0.65.120 later added a guard that refuses at the default size (see the
+  update in the summary).
 
 What this does to the paper:
 
@@ -112,7 +117,7 @@ configured Kata and the KubeVirt figures are for an unreviewed KubeVirt, so **th
 
 ## Scope and stipulations
 
-- **In scope:** choosing between Kata and KubeVirt as the isolation layer for hosted control
+- **In scope:** choosing between Kata and KubeVirt as the VM layer for hosted control
   planes.
 - **Out of scope:** why Kamaji is being replaced; other candidates (vcluster appears only as
   reference material in [Appendix B](#app-vcluster)); confidential computing, which is
@@ -123,7 +128,7 @@ configured Kata and the KubeVirt figures are for an unreviewed KubeVirt, so **th
   KubeVirt are already in use elsewhere in the organisation. This is stated by the
   requester, not measured here [S].
 - **Workers are ordinary bare nodes** in every design. No design in this paper puts tenant
-  workers in VMs. Only the control planes are isolated.
+  workers in VMs. Only the control planes run in VMs.
 - Terms such as *hosted control plane* and *node level* are defined in
   [Appendix A](#app-terms).
 
@@ -221,7 +226,7 @@ control planes share the host kernel (separated by namespaces and cgroups only).
 load balancer. The architecture diagram and the eight functions Kamaji performs, which the
 [effort map](#sec-effort) follows, are in [Appendix B](#app-kamaji).
 
-**The threat model that motivates isolation:** hosted control planes sharing a kernel. An
+**What a VM boundary addresses:** hosted control planes sharing a kernel. An
 escape from one control plane's apiserver pod would expose other control planes'
 certificates and secrets. A VM boundary closes that gap. Both candidates provide one.
 
@@ -403,7 +408,8 @@ flowchart TB
 
 - **Shape:** the controller writes the same Deployment/StatefulSet it would for plain pods,
   with `runtimeClassName: kata`.
-- **Overhead:** small per hosted control plane (~50-100 MB estimate [I]).
+- **Overhead:** measured at 609 MiB idle per one-replica control plane, against 265 MiB for the same control plane in a plain pod, about 340 MiB more
+  (guest kernel, VMM and guest memory) [M]; see criterion [A. Weight](#sec-weight).
 - **HA:** several apiserver replicas on different nodes. The apiserver is stateless, so
   live migration is not needed [I].
 - **Datastore:** external kine/Postgres (makes the control plane pods stateless) or a
@@ -471,8 +477,8 @@ flowchart LR
 - **Shape:** the controller writes VM-level resources. Each hosted control plane gets one or
   more VMs with the control plane running inside as systemd units or as static pods under a
   kubelet (a kubelet and container runtime per control plane VM).
-- **Overhead:** much higher per hosted control plane: OS, services, and a kubelet and
-  runtime or hand-built systemd units [I].
+- **Overhead:** higher than Kata: a guest OS, services, and a kubelet and runtime or hand-built systemd units [I]. Measured at 854 MiB idle per
+  one-replica control plane, about 1.4 times Kata's 609 MiB [M]; see criterion [A. Weight](#sec-weight).
 - **Bootstrap:** PKI and config injected through cloud-init or similar, not mounted Secrets
   [I].
 - **HA:** multiple VMs per control plane, or a single VM restarted or live-migrated
@@ -608,10 +614,11 @@ controller fault affects VM scheduling while running VMs keep running) [I].
 
 **What measurement added [M].** The expected Kata failure was start-time and node-scoped. The measured one is worse: each microVM's memory is a
 file in the node's `/dev/shm`, which by default is capped at half the RAM. Past about 25 control planes per node (36 with the cap raised to
-70%) the tmpfs fills and **control planes that were already Ready fail too**; this reproduced in every sweep that went past 24 (seven of seven).
+70%) the tmpfs fills and **control planes that were already Ready fail too**; this reproduced in every sweep that went past 24 (seven of seven). That was Pelagos up to 0.65.119; from 0.65.120 the runtime refuses the next
+sandbox instead (23 Ready, the 24th refused at the default size, 2026-12-05 [M]).
 The cause is configurable, and was configured on 2026-12-03 [M]: with the tmpfs at 70%, `RuntimeClass.overhead` of 320 Mi, 50 m CPU and one slot, and
 32 slots, 32 control planes ran clean and the 33rd to 36th stayed Pending (no collapse); with 48 slots the tmpfs filled at 36 and at 38 running
-control planes were lost (the VMM exited with status 255; the signal itself was not seen). So Kata's failure at capacity is a scheduler refusal when
+control planes were lost (the VMM exited with status 255; the signal was not seen in this run, and was seen later as SIGBUS at the default size, see the open questions). So Kata's failure at capacity is a scheduler refusal when
 configured and a node-wide loss when the cap is set too high. Kata's own default overhead for CPU (250 m) was about 8 times the measured VM cost (about 30 m).
 KubeVirt at its limit stops at Pending ("Insufficient memory"), 12 per node, with no collapse seen (never pushed past that point). Separately,
 a Kata cold-start failure on the Pelagos runtime (pelagos#659) took a node's Kata control planes down for 2.5 hours after a boot.
@@ -769,7 +776,7 @@ holds no key material; if the controller still generates it, those items remain 
 as in 5.5.
 
 **Reading.** SPIFFE lowers the weight of Secret delivery in both designs, and raises the
-weight of getting an agent and an attestation path into the isolation boundary. The
+weight of getting an agent and an attestation path into the VM boundary. The
 attestation path is a prerequisite for both. This is not scored separately; it feeds the
 effort map ([item 2](#sec-effort)) and the [validation plan](#sec-spike).
 
@@ -808,8 +815,8 @@ exists for: if the workers' pod network is an overlay the control plane cannot r
 then every webhook and aggregated API on a worker fails, and the options are host-networked
 components, a routed pod network, or keeping Konnectivity for that case alone [I].
 
-**Difference between the designs.** None of substance. Both put the API server in an
-isolated environment with an ordinary egress path, so the routing requirement is the same.
+**Difference between the designs.** None of substance. Both put the API server inside
+a VM with an ordinary egress path, so the routing requirement is the same.
 Where Konnectivity is kept, its server runs beside the API server (a sidecar under Kata, a
 process in the guest under KubeVirt) and its agents run on the bare workers [I]. In the
 KubeVirt design, NAT to the guest is one more hop to reason about when tracing a failed
@@ -904,8 +911,8 @@ These could matter and are not scored. Reviewers should decide whether to add th
   and operating what you know is easier. This is an organizational fact, not a technical
   one.
 - **Ecosystem and maturity.** KubeVirt is a general-purpose VM platform with a wide
-  ecosystem; Kata is widely used for pod isolation. Neither is scored on track record.
-- **Isolation strength.** Both give a VM boundary. Attack surface differs (QEMU's fuller
+  ecosystem; Kata is widely used to run pods in microVMs. Neither is scored on track record.
+- **Boundary strength.** Both give a VM boundary. Attack surface differs (QEMU's fuller
   device model versus trimmed VMMs such as Cloud Hypervisor or Firecracker) and is not
   scored.
 - **Capabilities beyond Kamaji's.** Live migration and snapshots are credited only as
@@ -969,7 +976,7 @@ choice (PKI rotation, upgrade orchestration, datastore isolation) looks small an
   detected [M]; components that probe does not cover are not.
 - **Node-level blast radius (Kata).** One bad node-level change can affect all Kata pods
   that share the changed artifacts on a node [I]. Measured [M]: at the default `/dev/shm` size, going past about 25 control planes on a node
-  failed the Ready ones too (with a slot cap below the tmpfs capacity the scheduler refused instead; with the cap set too high the loss returned), and a cold-start failure took a node's Kata control planes down for 2.5 hours (pelagos#659).
+  failed the Ready ones too (Pelagos before 0.65.120; from 0.65.120 the runtime refuses the next sandbox instead) (with a slot cap below the tmpfs capacity the scheduler refused instead; with the cap set too high the loss returned), and a cold-start failure took a node's Kata control planes down for 2.5 hours (pelagos#659).
 - **Network overhead (Kata).** Bridging pod networking into the VM may cost performance
   [?].
 
@@ -999,7 +1006,7 @@ replace the most contested ones with measurements:
 
 The scorecard still leans Kata under equal weights (42 to 35), but the lead is thinner than it was: KubeVirt overtakes Kata when runtime
 coupling counts more than 4.5 times a typical sub-criterion, and Reliability is a tie. That is not a recommendation by
-itself: the scores are ordinal judgments and the unscored factors (team familiarity, ecosystem, isolation strength) cut in both directions.
+itself: the scores are ordinal judgments and the unscored factors (team familiarity, ecosystem, boundary strength) cut in both directions.
 What the evidence now supports are decision rules.
 
 **Measured footprint, for orientation** (one-replica control plane, 12-core 32 GB node, light load of 40 requests per second):
@@ -1021,7 +1028,8 @@ For the target, the shim v2 condition below is met, and both technologies are al
   these in place**, because of what the measurements showed:
   1. size the guest-memory tmpfs (`/dev/shm`) for the number of control planes per node, at about 600 to 650 MB each plus headroom, **and** cap
      the number per node below that (tested: 70% of RAM, 32 slots as an extended resource carried in the `RuntimeClass` overhead; 36 is the limit);
-     when the tmpfs fills, the node's Ready control planes fail with it, so keep an alert on its use;
+     when the tmpfs fills, the node's Ready control planes fail with it, so keep an alert on its use (Pelagos 0.65.120 and later refuse a new
+     sandbox when free space is low, which turns that failure into a refusal; the tmpfs is still shared, so the alert still matters);
   2. declare `RuntimeClass.overhead` (tested: 320 MiB memory, 50 m CPU, one slot; Kata's own CPU default of 250 m is about 8 times too high for
      this workload) so the scheduler counts the microVM (without it pods use 1.8 times what they request);
   3. keep the memory-limit factor at 4 until a heavier load run says otherwise;
@@ -1213,8 +1221,9 @@ VMs, not pods:
 - Does the target management cluster run more than one API server?
 - Where is the one-pool datastore limit? The sweep reached 136 idle control planes with flat latency and stopped on node capacity, not on the
   pool; its behaviour at several hundred tenants, and under load, is unmeasured. Tail latency stepped up at about 50 tenants without a cause found.
-- Which system call fails when the Kata guest-memory tmpfs fills? The failure is reproducible (the VMM exits with status 255) but the failing call
-  (SIGBUS or ENOSPC) was not observed, in either configuration.
+- ~~Which system call fails when the Kata guest-memory tmpfs fills?~~ Answered 2026-12-04: a SIGBUS is delivered to the QEMU process by itself on a page
+  fault (six times in one run), and none of the traced calls returned ENOSPC. The guest memory file is sparse and pages are allocated on first touch
+  (Arcology `docs/results/kata-run-g.md`).
 - Does the slot cap hold under heavy load, when guests touch more than the 600 MB seen at light load? Not measured; the cap assumes a fixed figure.
 - Does Kata without virtio-fs (option B, EROFS snapshotter on containerd 2.2 or newer) remove the shared tmpfs and cost less memory? Documented from
   source, not run: the lab's runtime is not containerd.
