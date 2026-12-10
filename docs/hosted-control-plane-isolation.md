@@ -157,6 +157,10 @@ Much of the analysis is still inference, so every claim of consequence carries a
 - **[I]**: inference from general knowledge. Not measured or tested here.
 - **[?]**: unverified or open; listed in [Appendix D](#app-open).
 
+**Paths in the Arcology repository** (`docs/...`, `hack/lab/results/...`), cited throughout for the prototype's design reviews, results and the scorecard
+reasoning, are **internal and not published** with this paper. The paper states the figures and findings it relies on; the cited files are the
+author's working records.
+
 Every [M] is one cluster, one hardware class and (mostly) light load; none is a production figure. Anything unlabelled in the background and
 design sections is [S] or [I] as the surrounding text says, and the [validation plan](#sec-spike) records what is still unmeasured.
 
