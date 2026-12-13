@@ -1,0 +1,48 @@
+[Unit]
+Description=vLLM Qwen4-35B-A3B (NVFP4, community quant) inference server (spark-0d93) -- TRIAL
+# Trial unit, 2026-12-12. NOT enabled; start by hand after stopping vllm-nemotron.
+# Plan, gates and results: orgfiles/home-network/spark-qwen4-upgrade.md
+# Mutually exclusive with vllm-nemotron.service (both want port 8000 and ~85-105 GiB).
+Conflicts=vllm-nemotron.service
+After=network-online.target pelagos-cri.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStartPre=-/usr/bin/pelagos rm -f vllm-qwen4
+# Image pinned by digest (tag vllm/vllm-openai:qwen4-arm64-cu132 is mutable).
+# Checkpoint pinned by revision. --trust-remote-code IS needed: vLLM defaults this
+# architecture to tokenizer_mode=qwen4, which requires the native Qwen4Tokenizer class
+# (tokenization_qwen4.py + encoding_qwen4.py). Reviewed 2026-12-12: the four repo .py
+# files are byte-identical (sha256) to the official Qwen/Qwen4-35B-A3B repo (HEAD
+# c93e56b8) and an AST audit shows only re/json/tiktoken/transformers use, no network,
+# exec/eval or subprocess. Re-audit before changing the checkpoint revision.
+# --language-model-only skips the multimodal processor (text only; vision off here).
+# Tried and rejected: --tokenizer tokenizer-compat (no remote code) fails at request
+# time with "qwen4 tokenizer mode requires native chat encoding".
+ExecStart=/usr/bin/pelagos run --name vllm-qwen4 --device nvidia.com/gpu=all --no-ipc-ns \
+    --ulimit memlock=18446744073709551615:18446744073709551615 --ulimit stack=67108864:67108864 \
+    -p 8000:8000 \
+    -e VLLM_ENGINE_READY_TIMEOUT_S=1800 \
+    --bind /home/cb/.cache/huggingface/hub:/root/.cache/huggingface/hub \
+    --bind /home/cb/.cache/huggingface/token:/root/.cache/huggingface/token \
+    docker.io/vllm/vllm-openai@sha256:d835af2c76ac370346ada7d8e8e61152fbf0a401b03f7732be3039fb49951d67 \
+    vllm serve HisyamN/Qwen4-35B-A3B-NVFP4 \
+      --revision 99bb3c1bcabb054af4c1673b5a896e140554e699 \
+      --served-model-name Qwen/Qwen4-35B-A3B \
+      --trust-remote-code --language-model-only \
+      --gpu-memory-utilization 0.55 --max-num-seqs 8 --max-model-len 131072 \
+      --max-num-batched-tokens 8192 \
+      --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4 \
+      --kv-cache-dtype fp8 --enable-chunked-prefill --enable-prefix-caching
+ExecStop=/usr/bin/pelagos stop vllm-qwen4
+Restart=on-failure
+# Protect the model from the OOM killer: arm64 builds run alongside it on this box.
+OOMScoreAdjust=-500
+RestartSec=30
+# First load of a new model + JIT compile: allow generous headroom.
+TimeoutStartSec=1800
+
+[Install]
+WantedBy=multi-user.target

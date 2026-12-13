@@ -19,8 +19,11 @@
 #   - manifests/open-webui/rbac.yaml and deployment.yaml applied (RBAC +
 #     WEBUI_SECRET_KEY + serviceAccountName -- kubectl apply -k manifests/open-webui/)
 #   - Jupyter deployed (manifests/jupyter/) with its jupyter-token Secret created
-#   - The Nemotron model already added in open-webui (Admin > Models) with
-#     id nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4
+#   - The model already added in open-webui (Admin > Models) with id
+#     Qwen/Qwen4-35B-A3B (serving model since 2026-12-12; was
+#     nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4). NOTE: not yet re-run for
+#     the new id -- the system prompt/params below were tuned for Nemotron and
+#     the new model id starts with Open WebUI defaults until this is re-run.
 #
 # Usage: ./open-webui-setup-tools.sh
 set -euo pipefail
@@ -28,7 +31,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOLS_DIR="$SCRIPT_DIR/../manifests/open-webui/tools"
 SERVER="ipc4.taildd208.ts.net"
-MODEL_ID="nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4"
+MODEL_ID="Qwen/Qwen4-35B-A3B"
 PAYLOAD_FILE="$(mktemp)"
 trap 'rm -f "$PAYLOAD_FILE"' EXIT
 

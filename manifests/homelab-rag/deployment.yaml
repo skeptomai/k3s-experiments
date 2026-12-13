@@ -69,6 +69,13 @@ spec:
                 secretKeyRef:
                   name: homelab-rag-secrets
                   key: postgres-password
+            # Model served by vLLM on spark-0d93. Overrides the baked-in
+            # app.py default (Nemotron). Switched to Qwen4 2026-12-12, see
+            # orgfiles/home-network/spark-qwen4-upgrade.md. Rollback: set back
+            # to nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4 and start
+            # vllm-nemotron on the Spark.
+            - name: MODEL_NAME
+              value: "Qwen/Qwen4-35B-A3B"
             - name: SOURCES_ROOT
               value: "/data/sources"
             - name: GIT_KEYS_DIR

@@ -57,6 +57,13 @@ been started by hand (the exact command was buried in a
 comment) and didn't survive the reboot from the wired-move. This unit
 restores it on boot and on crash.
 
+Synced with the live unit 2026-12-12: the live copy had been edited on
+2026-09-12 (`--tool-call-parser qwen3_coder` -> `qwen3_xml`, added
+`--kv-cache-dtype fp8`) without updating this file. Backup of the pre-edit
+unit: `/etc/systemd/system/vllm-nemotron.service.bak-20260912104038` on the
+Spark. A replacement model trial (Qwen4-35B-A3B) is tracked in
+`orgfiles/home-network/spark-qwen4-upgrade.md`.
+
 Install:
 ```bash
 sudo cp vllm-nemotron.service /etc/systemd/system/
