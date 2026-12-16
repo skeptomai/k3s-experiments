@@ -51,7 +51,19 @@ spec:
       #     --from-literal=AUTHENTIK_POSTGRESQL__PORT=5432 \
       #     --from-literal=AUTHENTIK_BOOTSTRAP_EMAIL=<email> \
       #     --from-literal=AUTHENTIK_BOOTSTRAP_PASSWORD=<random> \
-      #     --from-literal=AUTHENTIK_BOOTSTRAP_TOKEN=<random, for API automation without the manual signin dance>
+      #     --from-literal=AUTHENTIK_BOOTSTRAP_TOKEN=<random, for API automation without the manual signin dance> \
+      #     --from-literal=AUTHENTIK_WEB__BASE_URL=https://authentik.taildd208.ts.net
+      # AUTHENTIK_WEB__BASE_URL is required as of chart/image 2026.11.0 -- the
+      # server's gunicorn worker now does a hard ImproperlyConfigured check
+      # (post_startup_require_base_url) and refuses to boot without it.
+      # Earlier versions inferred the base URL from the request Host header,
+      # so this key didn't need to exist before; a rebuilt secret following
+      # only the pre-2026.11.0 key list will crash-loop on "No base URL is
+      # configured" (found and fixed 2026-12-16, authentik-server stuck in
+      # CrashLoopBackOff for 12 days before being noticed). Value must be the
+      # canonical hostname OPENID_PROVIDER_URL points relying parties at --
+      # see ingress-funnel.yaml's comment for why that's the tailnet
+      # Service-mode hostname, not the Funnel one.
       existingSecret:
         secretName: authentik-secrets
       error_reporting:
