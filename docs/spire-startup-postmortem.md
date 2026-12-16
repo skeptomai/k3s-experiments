@@ -221,3 +221,90 @@ chip; that variance compounds with 3 calls but is absorbed by a single call.
 2. ~~Patch SPIRE's `tpm_devid` plugin~~ — **DONE.** Patch reduces CreatePrimary from
    3 calls to 1 for RSA DevIDs. Proven correct and effective. Draft upstream issue +
    patch in `docs/drafts/spire-tpmdevid-persist-srk.md`. Not yet filed.
+
+## Problem 3: stale trust bundle recurs under the new signer-http bootstrap (2026-12-16)
+
+Same symptom as Problem 1 (`x509: certificate signed by unknown authority` dialing
+`spire-server:8081`), four months after the ConfigMap/`k8sbundle` Notifier bootstrap
+path was replaced with the TPM-signed `verify-bundle` initContainer + `signer-http`
+service (`manifests/spire/agent-bundle-verifier.yaml`,
+`manifests/spire/server-bundle-signing.yaml`) -- proving the new mechanism inherited
+the same failure category rather than eliminating it, just via a different trigger.
+
+### Symptom
+
+`spire-agent-56fk4` on ipc9 sat in `CrashLoopBackOff` for 8 days (2338+ restarts, pod
+age 19 days) before being noticed, surfaced only indirectly as a user-reported
+"SVIDs expiring" symptom alongside an unrelated authentik crash loop. Confirmed live
+(2026-12-16): signature verification against the server's TPM public key succeeded on
+every restart and the bundle it wrote was byte-for-byte current -- the bootstrap
+mechanism itself was not broken. The failure was pod-specific: this one Pod had never
+been recreated since 2026-11-27, so its `verify-bundle` initContainer -- which only
+runs once per Pod lifecycle, not on every container restart -- had not fetched a new
+bundle in 19 days.
+
+### Root cause chain (reconstructed from Loki, 30-day retention)
+
+1. **2026-11-27 13:04 UTC** -- pod created, attested successfully, ran healthy for
+   11 days.
+2. **2026-12-08 ~14:40-15:00 UTC** -- a brief SPIRE-server-side disruption (correlates
+   with `spire-server-0` and `spire-agent-tmrdm` both showing an 8-day pod age as of
+   2026-12-16, i.e. recreated that same day). Multiple agents logged
+   `dial dns:///spire-server:8081: timed out` in this window, including
+   `spire-agent-pvr45` (ipc5) -- confirming this part was shared, not ipc9-specific.
+   Every other agent recovered within ~3 minutes once connectivity returned, via
+   normal SVID renewal over its already-established mTLS session (which does not touch
+   the bootstrap bundle at all).
+3. **ipc9 did not recover** -- its dial failures continued for 2+ more hours past when
+   `pvr45` had already recovered. `journalctl -u k3s-agent.service` on ipc9 shows
+   `"NodeIPs changed for the node"` firing roughly every 1-2 minutes through that whole
+   window (confirmed still recurring live today, unrelated to this incident -- see the
+   ipc9 node-IP-flap investigation, root-caused to Kata/KubeVirt VM-backed workloads on
+   that node, *not* a NIC or address-lease fault). Each flap forces a kube-proxy
+   nftables full rebuild; sustained back-to-back for hours, this is a plausible
+   explanation for ipc9 specifically losing connectivity to `spire-server` for far
+   longer than the shared blip that briefly hit everyone else.
+4. At **14:54:51** ipc9's agent logged `"current SVID has already expired and reattest
+   agent failed"` -- its SVID had just expired at the exact moment connectivity was
+   down, forcing it onto the full node-reattestation path, which depends on the
+   bootstrap bundle (11 days old at that point, since it was never refreshed after step
+   1). The other agents' SVIDs apparently hadn't expired yet at the moment the shared
+   blip hit, so they never needed this path at all.
+5. Over the following ~2 days of continuous crash-loop retries (none of which re-run
+   `verify-bundle` -- same Pod, same initContainer, already "Completed"), the server's
+   normal CA rotation (~12h cycle, pruned ~24-48h after activation) aged every root CA
+   out of that 11-day-old bundle. The error mode flipped from `timed out` to
+   `certificate signed by unknown authority` around 2026-12-08 16:00 and has been
+   permanently stuck there since -- 8 more days, until manually recovered.
+
+### Fix
+
+Same as Problem 1's immediate mitigation, different mechanism underneath:
+
+```
+kubectl -n spire delete pod spire-agent-56fk4
+```
+
+This forces the DaemonSet to recreate the Pod, which re-runs `verify-bundle` against a
+fresh bundle from `signer-http`. Confirmed working 2026-12-16: new pod attested
+successfully within ~2 minutes.
+
+### Mitigation needed
+
+The architectural gap from Problem 1 is still unresolved, just relocated: whatever
+bootstraps trust at Pod creation (ConfigMap push then, initContainer fetch now) only
+ever happens once per Pod lifecycle, but an agent that loses its SVID can end up
+needing that bootstrap trust again arbitrarily long after creation. Nothing currently
+distinguishes "agent crash-looping for a transient reason that will self-resolve" from
+"agent permanently wedged on a stale bootstrap bundle and will never recover without
+intervention." Options, not yet implemented:
+
+- Make `verify-bundle` a regular (non-init) sidecar or a `postStart`/periodic refresh
+  so the bundle doesn't go stale past the server's own CA rotation+prune window, or
+- Add a liveness probe (or external alert) specifically for "agent has been in
+  `CrashLoopBackOff` for longer than one CA rotation+prune cycle" distinct from a
+  generic crash-loop alert, since by definition this failure mode cannot self-heal.
+- See `alerting-improvements.md` Gap 7 -- the generic restart-rate alert that should
+  have surfaced this fired correctly and continuously for 8 days, but as a
+  low-priority warning with a blank node label, which is almost certainly why it went
+  unnoticed until a user reported symptoms independently.

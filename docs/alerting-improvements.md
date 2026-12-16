@@ -254,6 +254,79 @@ Once scraped, alert at:
 
 ---
 
+## Gap 7: KubePodRestartingTooOften regressed the Gap 2 node-join fix
+
+**What happened:** `authentik-server` (crash-looping since 2026-12-04, missing
+`AUTHENTIK_WEB__BASE_URL` after the 2026.11.0 upgrade) and `spire-agent-56fk4` on ipc9
+(crash-looping since 2026-12-08, stale bootstrap trust bundle -- see
+`spire-startup-postmortem.md` Problem 3) both sat in `CrashLoopBackOff` for 8-19 days
+before being noticed, discovered only when the user reported symptoms independently.
+Checked Alertmanager directly (2026-12-16): both *had* been firing continuously the
+whole time, via `KubePodRestartingTooOften` (added in `dd677c3`, after the Gap 2 fix
+below was applied), with no silences in place. Two problems in the rule itself
+explain why firing alerts still went unnoticed:
+
+1. **The node label is blank.** `KubePodRestartingTooOften`'s `description` references
+   `{{ $labels.node }}`, but unlike `KubePodCrashLoopBackOff` (which has
+   `* on(namespace, pod) group_left(node) kube_pod_info`, the Gap 2 fix above),
+   `KubePodRestartingTooOften`'s `expr` is plain
+   `increase(kube_pod_container_status_restarts_total[6h]) > 2`  with no such join.
+   The rendered Pushover message read `"spire/spire-agent-56fk4 on  has restarted ...
+   times"` -- node silently empty, every time, for both incidents. This is exactly the
+   Gap 2 problem recurring in a rule added after that fix, because the fix was applied
+   to one alert, not folded into a shared pattern.
+2. **The restart count isn't rounded.** The rendered message showed
+   `"68.05789889008733 times"` -- `{{ $value }}` with no `| printf "%.0f"`, unlike
+   `KubeNodeHighLoad`/`KubeNodeCriticalLoad` above which do format it.
+3. **Severity is `warning`**, which per the Current Setup above routes to Pushover
+   priority 0 (not 1). A low-priority notification is easy to let sit unread for over
+   a week, which is consistent with what actually happened to both of these.
+
+**Fix 7a — add the node join** (`pelagos/config/prometheus/rules/alerts.yml:448-456`
+in `home-monitoring`):
+
+```yaml
+- alert: KubePodRestartingTooOften
+  expr: |
+    (increase(kube_pod_container_status_restarts_total[6h]) > 2)
+    * on(namespace, pod) group_left(node)
+    kube_pod_info
+  for: 10m
+  labels:
+    severity: warning
+    component: k3s
+  annotations:
+    summary: "{{ $labels.namespace }}/{{ $labels.pod }} restarted {{ $value | printf \"%.0f\" }}x in 6h"
+    description: "{{ $labels.namespace }}/{{ $labels.pod }} on {{ $labels.node }} has restarted {{ $value | printf \"%.0f\" }} times in the last 6h -- more than the single nightly power-cycle restart every pod gets by design. Check: kubectl logs {{ $labels.pod }} -n {{ $labels.namespace }} --previous, and kubectl describe pod {{ $labels.pod }} -n {{ $labels.namespace }} for the actual reason."
+```
+
+**Fix 7b — escalate on sustained duration:** a pod crash-looping for 10 minutes is
+routine (deploy, OOM, transient dependency). A pod *still* crash-looping after, say,
+24h essentially cannot be self-healing and deserves priority-1 attention, not the same
+priority-0 warning it's had since minute 10. Add a second, critical-severity rule
+rather than changing the existing one's threshold:
+
+```yaml
+- alert: KubePodRestartingTooOftenSustained
+  expr: |
+    (increase(kube_pod_container_status_restarts_total[6h]) > 2)
+    * on(namespace, pod) group_left(node)
+    kube_pod_info
+  for: 24h
+  labels:
+    severity: critical
+    component: k3s
+  annotations:
+    summary: "{{ $labels.namespace }}/{{ $labels.pod }} on {{ $labels.node }} has been crash-looping for over 24h"
+    description: "Still restarting after 24h -- this will not self-heal. kubectl -n {{ $labels.namespace }} describe pod {{ $labels.pod }}; kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} --previous."
+```
+
+Apply the same `group_left(node)` join to `KubePodContainerRestarting` if it doesn't
+already have it -- it was added in the same commit as `KubePodRestartingTooOften` and
+should be checked for the identical gap.
+
+---
+
 ## Summary of changes
 
 | Change | File | Effort |
@@ -266,6 +339,8 @@ Once scraped, alert at:
 | Add KubeNodeNotReady flapping detector | `alerts.yml` | new rule |
 | Reduce KubeNodeNotReady `for:` from 5m → 2m | `alerts.yml` | 1 line |
 | Add k3s Go heap alert | `alerts.yml` + prometheus scrape | medium |
+| Add node join + `%.0f` formatting to `KubePodRestartingTooOften` | `alerts.yml` | join expression |
+| Add 24h-sustained critical escalation for crash-looping pods | `alerts.yml` | new rule |
 
 The two-line Pushover fix and the node load alert are the highest-value/lowest-effort
 changes. The node load alert alone would have fired hours before any pod started
