@@ -1,4 +1,4 @@
-# 2026-08-03 09:55:51 by RouterOS 7.22.3
+# 2026-12-19 09:46:21 by RouterOS 7.22.3
 # software id = EXWY-84S5
 #
 # model = RB5009UG+S+
@@ -28,6 +28,6 @@ add address=192.168.88.64 name=ipc8.home.skeptomai.com type=A
 add address=192.168.88.65 name=ipc9.home.skeptomai.com type=A
 add address=192.168.88.240 comment="gruesome self-hosted platform (Traefik)" \
     name=gruesome.home.skeptomai.com type=A
-add address=192.168.88.74 name=jetkvm.home.skeptomai.com type=A
+add address=192.168.89.13 name=jetkvm.home.skeptomai.com type=A
 add address=192.168.88.240 comment=k3s-experiment-30 name=\
     hello.home.skeptomai.com type=A
