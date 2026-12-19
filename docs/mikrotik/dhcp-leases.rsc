@@ -1,4 +1,4 @@
-# 2026-12-19 09:46:23 by RouterOS 7.22.3
+# 2026-12-19 09:47:25 by RouterOS 7.22.3
 # software id = EXWY-84S5
 #
 # model = RB5009UG+S+
@@ -44,8 +44,6 @@ add address=192.168.88.73 client-id=1:b8:27:eb:68:3b:f7 comment=\
 add address=192.168.88.70 client-id=1:dc:a6:32:1e:be:3f comment=\
     "pikvm (Geekworm KVM-A3, Pi 4B)" mac-address=DC:A6:32:1E:BE:3F server=\
     defconf
-add address=192.168.88.74 client-id=1:30:52:53:c:4f:d5 comment=\
-    "jetkvm (ipc5)" mac-address=30:52:53:0C:4F:D5 server=defconf
 add address=192.168.88.160 client-id=1:dc:a6:32:ca:2d:32 comment=\
     "prusa-mk4-camera (Pi 4B, camera streamer)" mac-address=DC:A6:32:CA:2D:32 \
     server=defconf
