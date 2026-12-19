@@ -4,7 +4,8 @@
 # Idempotently reconstructs the open-webui runtime config that lives ONLY in
 # its SQLite DB (manifests/open-webui/*.yaml doesn't cover any of this) --
 # the cluster_health/k8s_explore Tools, the Jupyter code-interpreter wiring,
-# and the Nemotron model's custom_params/system prompt/toolIds. If the
+# and the served model's row (custom_params/system prompt/toolIds), which it
+# creates if Open WebUI has no row for it yet. If the
 # open-webui PVC is ever lost or you're standing up a fresh instance, this is
 # what restores the working state -- see docs/open-webui-code-execution.md
 # for the full story of how each piece was diagnosed.
@@ -19,11 +20,11 @@
 #   - manifests/open-webui/rbac.yaml and deployment.yaml applied (RBAC +
 #     WEBUI_SECRET_KEY + serviceAccountName -- kubectl apply -k manifests/open-webui/)
 #   - Jupyter deployed (manifests/jupyter/) with its jupyter-token Secret created
-#   - The model already added in open-webui (Admin > Models) with id
-#     Qwen/Qwen4-35B-A3B (serving model since 2026-12-12; was
-#     nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4). NOTE: not yet re-run for
-#     the new id -- the system prompt/params below were tuned for Nemotron and
-#     the new model id starts with Open WebUI defaults until this is re-run.
+#   - vLLM on spark-0d93 serving MODEL_ID below (Qwen/Qwen4-35B-A3B since
+#     2026-12-12; was nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4). Open WebUI
+#     only auto-lists models from the API; a DB row (params, system prompt,
+#     toolIds) does not exist until this script creates it. The old Nemotron row
+#     is left untouched (rollback target: set MODEL_ID back and re-run).
 #
 # Usage: ./open-webui-setup-tools.sh
 set -euo pipefail
@@ -32,14 +33,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOLS_DIR="$SCRIPT_DIR/../manifests/open-webui/tools"
 SERVER="ipc4.taildd208.ts.net"
 MODEL_ID="Qwen/Qwen4-35B-A3B"
+MODEL_NAME_UI="Qwen4 35B A3B"
+MODEL_DESC="General chat/tool model (Qwen4-35B-A3B NVFP4) on spark-0d93"
 PAYLOAD_FILE="$(mktemp)"
 trap 'rm -f "$PAYLOAD_FILE"' EXIT
 
 echo "=== Building payload locally ==="
-python3 - "$TOOLS_DIR" "$MODEL_ID" > "$PAYLOAD_FILE" <<'PYEOF'
+python3 - "$TOOLS_DIR" "$MODEL_ID" "$MODEL_NAME_UI" "$MODEL_DESC" > "$PAYLOAD_FILE" <<'PYEOF'
 import json, sys
 
-tools_dir, model_id = sys.argv[1], sys.argv[2]
+tools_dir, model_id, model_name, model_desc = sys.argv[1:5]
 
 def read(name):
     with open(f"{tools_dir}/{name}") as f:
@@ -113,6 +116,8 @@ payload = {
     "code_interpreter_prompt_template": read("code_interpreter_prompt_template.txt"),
     "nemotron_system_prompt": read("nemotron_system_prompt.txt"),
     "model_id": model_id,
+    "model_name": model_name,
+    "model_description": model_desc,
     "tools": tools,
 }
 json.dump(payload, sys.stdout)
@@ -172,16 +177,16 @@ for tool in payload[\"tools\"]:
             (tid, admin_id, tool[\"name\"], tool[\"content\"], specs, meta, \"{}\", now, now))
         print(\"tool\", tid, \": created\")
 
-# --- Nemotron model params/meta (model table -- read live, no restart needed) ---
+# --- Served-model params/meta (model table -- read live, no restart needed) ---
 target_model_id = payload[\"model_id\"]
 c.execute(\"SELECT params, meta FROM model WHERE id=?\", (target_model_id,))
 row = c.fetchone()
-if not row:
-    print(\"ERROR: model\", target_model_id, \"not found -- add it in Admin > Models first\")
-    sys.exit(1)
-params_raw, meta_raw = row
+create_model = row is None
+params_raw, meta_raw = row if row else (None, None)
 params = json.loads(params_raw) if params_raw else {}
 meta = json.loads(meta_raw) if meta_raw else {}
+if create_model:
+    meta.update({\"profile_image_url\": \"/static/favicon.png\", \"description\": payload[\"model_description\"], \"capabilities\": None, \"knowledge\": None})
 params[\"function_calling\"] = \"native\"
 params[\"custom_params\"] = {\"chat_template_kwargs\": {\"enable_thinking\": False}}
 params[\"system\"] = payload[\"nemotron_system_prompt\"]
@@ -189,8 +194,12 @@ existing_tool_ids = set(meta.get(\"toolIds\") or [])
 existing_tool_ids.add(\"web_search\")
 existing_tool_ids.update(tool_ids)
 meta[\"toolIds\"] = sorted(existing_tool_ids)
-c.execute(\"UPDATE model SET params = ?, meta = ? WHERE id = ?\", (json.dumps(params), json.dumps(meta), payload[\"model_id\"]))
-print(\"model params/meta: OK, toolIds =\", meta[\"toolIds\"])
+if create_model:
+    c.execute(\"INSERT INTO model (id, user_id, base_model_id, name, params, meta, updated_at, created_at, is_active) VALUES (?,?,?,?,?,?,?,?,1)\",
+        (target_model_id, admin_id, None, payload[\"model_name\"], json.dumps(params), json.dumps(meta), now, now))
+else:
+    c.execute(\"UPDATE model SET params = ?, meta = ?, updated_at = ? WHERE id = ?\", (json.dumps(params), json.dumps(meta), now, target_model_id))
+print(\"model\", target_model_id, \"created\" if create_model else \"updated\", \"- toolIds =\", meta[\"toolIds\"])
 
 conn.commit()
 " "$JUPYTER_TOKEN"
@@ -201,7 +210,7 @@ ssh "cb@$SERVER" 'sudo kubectl rollout restart deployment open-webui -n open-web
 
 echo
 echo "=== Done. Verify: ==="
-echo "  - Log into open-webui, open a NEW chat with Nemotron"
+echo "  - Log into open-webui, open a NEW chat with the Qwen4 model"
 echo "  - Toggle 'Code Interpreter' on for that chat (per-chat, not persisted -- see docs)"
 echo "  - Ask: 'check cluster health and temps' -- should call cluster_health directly"
 echo "  - Ask: 'list pods in the spire namespace and describe the pending one' -- should use k8s_get/k8s_describe"
