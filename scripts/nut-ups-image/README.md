@@ -60,18 +60,23 @@ Then `./nut-ups-ctl.sh install` (idempotent, starts nothing) and `./nut-ups-ctl.
   within about 90 s of SSH returning; TrueNAS and the Spark re-established on their own; all 14 baseline
   containers, Prometheus (0 targets down) and the cluster were back. It exposed two defects, both fixed after:
   1. `StartLimitIntervalSec=0` was in `[Service]` (systemd ignores it there); it belongs in `[Unit]`.
-  2. **Boot race:** TrueNAS imports the data pool from its middleware, at the same second this unit started, so
-     `upsd` could not open `/etc/nut/ups.conf` ("Operation not supported") and the container restarted twice
-     before settling. `nut-ups-run.sh` now waits until the config is readable *as the container's `nut` user*
-     (checked against readable / unreadable / missing paths; 5 min cap, then starts anyway and systemd retries).
+  2. **Boot race (first fix was wrong, see the second reboot):** TrueNAS imports the data pool from its
+     middleware; this unit starts the moment that finishes, and for a few seconds `upsd` (as the container's `nut`
+     user) cannot open `/etc/nut/ups.conf` on the pool's NFSv4-ACL dataset ("Operation not supported") while root
+     reads it fine, so the container restarted and recovered on its own about 15-20 s later. First attempt: wait
+     until the config is readable as the `nut` user; **the second reboot (15:33) showed that check passes and
+     `upsd` fails 3 s later anyway.** Cause not pinned down (TrueNAS is still doing post-import work at that moment).
+     Fix: `nut-ups-run.sh` now copies the config to tmpfs (`/run/nut-ups/etc`, as root, gid 101, mode 0640/0750) and
+     mounts that copy, so the container never reads the pool during boot. The source of truth stays on the pool.
+     Verified by permission tests (nut user reads every file, others denied) and a restart (`NRestarts=0`); NOT yet
+     by a third reboot.
   Side effect to remember: **the OpenBao satellite comes back sealed after any nazgul reboot**; run
   `scripts/openbao-satellite-unseal.sh`.
 
 ## NOT tested
 
 - A real power event / real FSD on the production UPS (only the fake-UPS equivalent was run).
-- A second reboot with the two fixes in place (the fixes were verified by a restart and by testing the wait logic
-  in isolation, not by a reboot).
+- A reboot with the tmpfs-config fix in place (the third reboot).
 - The UPS re-enumerating (wrapper logic only).
 
 ## Operating
