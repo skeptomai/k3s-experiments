@@ -9,7 +9,7 @@ to two places the moment it is printed (below).
 | Instance | Role | Where | Credentials |
 |---|---|---|---|
 | in-cluster | PKI backend for cert-manager (`vault-pki-issuer`); Arcology root-material backup (`arcology/` mount) | namespace `openbao`, `openbao-0/1/2` (Raft, ipc4-6), `manifests/openbao/` | init output + admin token on nazgul (below) |
-| nazgul satellite | Transit auto-unseal for the in-cluster one, nothing else | Pelagos container on nazgul, `192.168.89.2:8200` | `/mnt/primary_storage/openbao-satellite/openbao-init.txt` (Shamir: 5 unseal keys, 3 needed, plus root token), `k3s-cluster-autounseal-token.txt` |
+| nazgul satellite | Transit auto-unseal for the in-cluster one, nothing else | Pelagos container on nazgul, `192.168.89.2:8200` | Shamir init output (5 unseal keys, 3 needed, plus root token) lives **only in 1Password** (`OpenBao satellite init`); `/mnt/primary_storage/openbao-satellite/k3s-cluster-autounseal-token.txt` holds the Transit token |
 | experiment 34 demo | throwaway dev mode | `openbao-demo` | fixed token `demo-root-token`; irrelevant |
 
 ## Where the in-cluster credentials live
@@ -26,7 +26,7 @@ to two places the moment it is printed (below).
   at the system maximum (768 h = 32 days) even when its period is longer, so **the Arcology token (period 1 year) also lapses in about a month without this job**. Two behaviours worth knowing: a lookup
   straight after a renewal is sometimes stale for a few seconds (the job waits and retries, and treats a TTL still below the renewal's lease as a failure); renewals through the NodePort land on any pod.
 - Second copy of the init output: 1Password, Private vault, Secure Note `OpenBao in-cluster init` (saved and verified 2026-11-28: 5 recovery key lines + root token). Keep the two in step.
-- Second copy of the satellite init output (5 Shamir unseal keys + root token): 1Password, Private vault, Secure Note `OpenBao satellite init` (saved 2026-11-29, 5 unseal key lines + root token verified). Keep it in step with `/mnt/primary_storage/openbao-satellite/openbao-init.txt`.
+- The satellite init output (5 Shamir unseal keys + root token): 1Password, Private vault, Secure Note `OpenBao satellite init` (5 unseal key lines + root token re-verified 2026-12-21, and proven by a real seal/unseal cycle). This is now the **only** copy: the plaintext `/mnt/primary_storage/openbao-satellite/openbao-init.txt` on nazgul was deleted 2026-12-21 so that root on nazgul no longer holds a full unseal quorum. nazgul is ZFS (copy-on-write), so the freed blocks are not securely erased; no snapshot, replication or sync task covered the file. If that residue matters, rotate the keys (`bao operator rotate-keys`, needs 3 current keys) and update the note. The unseal keys are perpetual (not one-use) until rotated.
 - `~/.config/arcology/openbao-token` on omen and Secret `arcology-openbao` (keys `token`, `ca.crt`) in `arcology-system`: Arcology's scoped token
   (policy `arcology-root-material`: create/read/update under `arcology/` only).
 - cert-manager needs no stored credential: it logs in with Kubernetes auth (role `cert-manager`).
@@ -38,7 +38,10 @@ Note the pods themselves carry the Transit token as `BAO_TOKEN`: when exec-ing i
 ## Recovery
 
 The in-cluster instance auto-unseals through the satellite, so a restart needs nothing from you as long as nazgul's satellite is up and unsealed
-(the satellite itself needs 3 of its 5 Shamir keys after a restart).
+(the satellite itself needs 3 of its 5 Shamir keys after a restart, e.g. every nazgul reboot).
+If the in-cluster pods are in CrashLoopBackOff with `Error configuring seal "transit" ... Vault is sealed`, the satellite is sealed: from omen run
+`scripts/openbao-satellite-unseal.sh` (pulls the keys from 1Password with one `op` prompt and sends 3 over SSH stdin to nazgul; keys never touch nazgul's disk).
+The pods then recover on their own after their next back-off retry (a few minutes). `--check` verifies the 1Password note without unsealing.
 
 Root token lost but an admin-capable token survives: `scripts/openbao-verify-recovery.sh` is the procedure (generate-root with 3 recovery keys; the
 script revokes the throwaway token, drop that line to keep one). Proven on the live instance 2026-11-28: PASS.
