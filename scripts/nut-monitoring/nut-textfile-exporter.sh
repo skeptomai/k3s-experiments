@@ -9,7 +9,7 @@ UPS_NAME="${UPS_NAME:-cyberpower}"
 OUT="${TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}/nut_ups.prom"
 TMP="${OUT}.$$"
 
-DATA=$(upsc "${UPS_NAME}@localhost" 2>/dev/null) || {
+DATA=$(upsc "${UPS_NAME}@${UPS_HOST:-192.168.89.2}" 2>/dev/null) || {
   # upsd unreachable (e.g. mid-restart) - emit nothing rather than a stale
   # or malformed file; node_exporter's textfile collector treats a missing
   # file as "no metrics from this collector", not an error, so a query

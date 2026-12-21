@@ -1,0 +1,6 @@
+FROM docker.io/library/ubuntu:26.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nut-server nut-client libusb-1.0-0 ca-certificates procps && rm -rf /var/lib/apt/lists/*
+COPY entrypoint.sh /usr/local/bin/nut-entrypoint.sh
+COPY upssched-cmd.sh /usr/local/bin/nut-upssched-cmd
+RUN chmod 0755 /usr/local/bin/nut-entrypoint.sh /usr/local/bin/nut-upssched-cmd
+CMD ["/usr/local/bin/nut-entrypoint.sh"]
