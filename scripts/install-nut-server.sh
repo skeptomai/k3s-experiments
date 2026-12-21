@@ -92,6 +92,27 @@ udevadm trigger --subsystem-match=usb
 udevadm trigger --subsystem-match=hidraw
 sleep 1
 
+# nut-server resilience (2026-12-20 outage). upsd exits fatally if any LISTEN address
+# (192.168.88.55) is missing. After the outage the network gear came back 2.5 h after the
+# nodes, so upsd started with no IP, was retried 5x in 2 s (RestartSec default 100ms vs
+# StartLimitBurst=5/10s), hit the start limit and stayed dead; the cluster had no UPS server.
+# Keep the explicit LISTEN (don't widen to 0.0.0.0) and retry forever, slowly, until the
+# address exists.
+mkdir -p /etc/systemd/system/nut-server.service.d
+cat > /etc/systemd/system/nut-server.service.d/network-online.conf << 'EOF'
+[Unit]
+After=network-online.target
+Wants=network-online.target
+EOF
+cat > /etc/systemd/system/nut-server.service.d/restart.conf << 'EOF'
+[Unit]
+StartLimitIntervalSec=0
+[Service]
+Restart=on-failure
+RestartSec=10
+EOF
+systemctl daemon-reload
+
 systemctl enable nut-server nut-monitor
 systemctl reset-failed 'nut-driver@cyberpower' nut-server nut-monitor 2>/dev/null || true
 systemctl restart 'nut-driver@cyberpower'
