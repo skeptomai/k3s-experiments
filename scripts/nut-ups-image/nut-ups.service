@@ -3,15 +3,16 @@ Description=NUT UPS server for nazgul's UPS (usbhid-ups + upsd + master upsmon) 
 Documentation=https://github.com/skeptomai/k3s-experiments/tree/master/scripts/nut-ups-image
 After=network-online.target
 Wants=network-online.target
+# Retry forever: after a power event the network can be late (ipc4's nut-server died on the start limit 2026-12-20).
+# This key belongs in [Unit]; in [Service] systemd ignores it (found at the 2026-12-21 reboot test).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/nut-ups-run
 ExecStop=/bin/sh -c 'pelagos stop nut-ups || true'
-# Retry forever: after a power event the network can be late (ipc4's nut-server died on the start limit 2026-12-20).
 Restart=always
 RestartSec=10
-StartLimitIntervalSec=0
 
 [Install]
 WantedBy=multi-user.target

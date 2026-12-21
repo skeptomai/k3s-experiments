@@ -56,10 +56,22 @@ Then `./nut-ups-ctl.sh install` (idempotent, starts nothing) and `./nut-ups-ctl.
   deliberate container restart: all three recovered within about 12 s; rollback to TrueNAS's own NUT (HID 0.6) and
   a second cutover both worked, the Spark reconnecting each time.
 
+- **Reboot of nazgul (15:20-15:23 PST, 2026-12-21):** `nut-ups` started by itself at boot and was serving
+  within about 90 s of SSH returning; TrueNAS and the Spark re-established on their own; all 14 baseline
+  containers, Prometheus (0 targets down) and the cluster were back. It exposed two defects, both fixed after:
+  1. `StartLimitIntervalSec=0` was in `[Service]` (systemd ignores it there); it belongs in `[Unit]`.
+  2. **Boot race:** TrueNAS imports the data pool from its middleware, at the same second this unit started, so
+     `upsd` could not open `/etc/nut/ups.conf` ("Operation not supported") and the container restarted twice
+     before settling. `nut-ups-run.sh` now waits until the config is readable *as the container's `nut` user*
+     (checked against readable / unreadable / missing paths; 5 min cap, then starts anyway and systemd retries).
+  Side effect to remember: **the OpenBao satellite comes back sealed after any nazgul reboot**; run
+  `scripts/openbao-satellite-unseal.sh`.
+
 ## NOT tested
 
 - A real power event / real FSD on the production UPS (only the fake-UPS equivalent was run).
-- A reboot of nazgul (the unit is enabled; boot order against Pelagos and the network is unproven).
+- A second reboot with the two fixes in place (the fixes were verified by a restart and by testing the wait logic
+  in isolation, not by a reboot).
 - The UPS re-enumerating (wrapper logic only).
 
 ## Operating
