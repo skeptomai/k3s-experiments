@@ -9,6 +9,8 @@
 #      not all Ready after a settle period (same fix as scripts/cluster-scheduler/morning-on.sh).
 #   3. Flux kustomizations that failed on the startup race (e.g. internal-ca hitting cert-manager's webhook before it
 #      had endpoints) sit in a 10 minute backoff.  -> request a reconcile for the not-Ready ones.
+#   4. Tenant control planes quiesced by cluster-power-fail-shutdown.sh stay stopped until their request expires (30 minutes),
+#      even when the power came back sooner.  -> release exactly the requests that carry the host's id prefix.
 # Every wait is bounded; nothing here can hang the boot.   DRY_RUN=1: log what it would do, change nothing.
 set -u
 DRY_RUN=${DRY_RUN:-0}
@@ -17,6 +19,7 @@ ANN=cluster.skeptomai.com/power-fail-cordon
 LOGDIR=${LOGDIR:-/var/log/cluster-power-fail}
 mkdir -p "$LOGDIR" 2>/dev/null || LOGDIR=/tmp
 LOG="$LOGDIR/post-boot.log"
+RELEASE_ONLY=${RELEASE_ONLY:-0}   # 1: run only the tenant release (testing)
 log() { local m="$(date -Is) $*"; echo "$m" | tee -a "$LOG"; logger -t cluster-post-boot "$*" 2>/dev/null; }
 act() { if [ "$DRY_RUN" = 1 ]; then log "DRY RUN: would run: $*"; else "$@"; fi; }
 ready_nodes() { $K get nodes --no-headers 2>/dev/null | awk '$2 ~ /^Ready/ {n++} END {print n+0}'; }
@@ -47,6 +50,23 @@ for n in json.load(sys.stdin)["items"]:
 done
 others=$($K get nodes --no-headers | awk '$2 ~ /SchedulingDisabled/ {print $1}' | tr '\n' ' ')
 [ -n "$others" ] && log "still cordoned (not by us, left alone): $others"
+
+# 2b. release the tenants the power-fail script quiesced (only requests whose id starts with host-power-fail-)
+if $K get crd virtualizedcontrolplanes.arcology.skeptomai.com >/dev/null 2>&1; then
+  mine=$($K get vcp -A -o json 2>/dev/null | python3 -c '
+import sys,json
+for i in json.load(sys.stdin)["items"]:
+    if ((i["metadata"].get("annotations") or {}).get("arcology.skeptomai.com/quiesce") or "").startswith("host-power-fail-"):
+        print(i["metadata"]["namespace"]+"/"+i["metadata"]["name"])')
+  if [ -z "$mine" ]; then log "no tenant carries a host power-fail quiesce request"
+  else
+    for t in $mine; do
+      log "releasing tenant $t (quiesced by the power-fail script)"
+      act $K -n "${t%%/*}" annotate vcp "${t##*/}" arcology.skeptomai.com/quiesce- arcology.skeptomai.com/quiesce-until- >/dev/null
+    done
+  fi
+fi
+[ "$RELEASE_ONLY" = 1 ] && { log "RELEASE_ONLY: stopping here"; exit 0; }
 
 # 3. SPIRE agents: give them a settle period, recycle once if not all Ready
 sleep "${SETTLE:-60}"

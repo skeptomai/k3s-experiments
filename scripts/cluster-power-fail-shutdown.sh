@@ -2,6 +2,8 @@
 # Ordered cluster shutdown on a sustained power loss. Runs ON ipc4 as root, from /etc/nut/upssched-cmd when the
 # 5-minute on-battery timer fires (replacing the bare `upsmon -c fsd`). NOT INSTALLED YET: see the README notes below.
 #
+#   0. quiesce the tenants     (Arcology: ask every VirtualizedControlPlane to checkpoint and stop, wait until all are Quiesced,
+#                               and sweep again until no tenant appeared meanwhile; see "Quiesce" below)
 #   1. cordon every node       (nothing can reschedule onto a node that is about to go down)
 #   2. stop the workloads      (drain all six nodes in parallel, bounded by DRAIN_CAP seconds; PDBs are bypassed with
 #                               --disable-eviction because on a power loss availability no longer matters; KubeVirt VMs
@@ -23,6 +25,12 @@ DRAIN_CAP=${DRAIN_CAP:-240}          # seconds, whole drain phase. Basis: the ni
                                      # typically, 94 s and 155 s on the two slowest nights; this drains them in parallel. 7 of 745
                                      # node drains ever timed out. Not measured for this script: only a real run does that.
 GRACE=${GRACE:-60}                   # pod termination grace during the drain
+QUIESCE=${QUIESCE:-1}                # 0 skips the tenant quiesce step
+QUIESCE_CAP=${QUIESCE_CAP:-200}      # seconds for the whole quiesce step. Basis: each tenant's checkpoint deadline is 180 s (Arcology
+                                     # --quiesce-deadline-seconds); measured on the lab 2026-12-22: 10 tenants of all three backends were
+                                     # Quiesced in 35 s. Whatever happens the drain and the FSD still run.
+QUIESCE_VALID=${QUIESCE_VALID:-30}   # minutes the request stays valid; post-boot recovery releases it earlier when power returns sooner
+QUIESCE_ONLY=${QUIESCE_ONLY:-0}      # 1: run the quiesce step and stop (testing); never cordons, drains or raises FSD
 NODES=${NODES:-"ipc4 ipc5 ipc6 ipc7 ipc8 ipc9"}
 K=${K:-"k3s kubectl"}
 LOGDIR=${LOGDIR:-/var/log/cluster-power-fail}   # persistent: /tmp is wiped by the reboot that follows (lost the ipc4 drain log on 2026-12-21)
@@ -31,6 +39,37 @@ log() { logger -t cluster-power-fail "$*" 2>/dev/null; echo "$(date -Is) $*"; }
 dry=""; [ "$DRY_RUN" = 1 ] && dry="--dry-run=server"
 
 log "start (DRY_RUN=$DRY_RUN, drain cap ${DRAIN_CAP}s)"
+
+# ---- 0. quiesce the tenants (Arcology host quiesce, issue #26; the re-sweep is the #29 decision of 2026-12-22)
+# One request id for the whole event: post-boot recovery releases exactly the requests that carry this prefix, never somebody else's.
+QID_PREFIX=host-power-fail-
+tenant_count() { $K get vcp -A --no-headers 2>/dev/null | wc -l; }
+quiesced_count() { $K get vcp -A -o json 2>/dev/null | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+print(sum(1 for i in d["items"] if any(c["type"]=="Quiesced" and c["status"]=="True" for c in i.get("status",{}).get("conditions",[]))))' 2>/dev/null; }
+quiesce_tenants() {
+  if [ "$QUIESCE" != 1 ]; then log "0/3 tenant quiesce skipped (QUIESCE=$QUIESCE)"; return 0; fi
+  if ! $K get crd virtualizedcontrolplanes.arcology.skeptomai.com >/dev/null 2>&1; then log "0/3 no VirtualizedControlPlane CRD: no tenants to quiesce"; return 0; fi
+  local qid until end pass n n2 left rcw
+  qid="${QID_PREFIX}$(date +%s)"; until=$(date -u -d "+${QUIESCE_VALID} minutes" +%FT%TZ); end=$(( $(date +%s) + QUIESCE_CAP )); pass=0
+  log "0/3 quiesce tenants (request $qid, valid until $until, cap ${QUIESCE_CAP}s)"
+  while [ "$(date +%s)" -lt "$end" ]; do
+    pass=$((pass+1)); n=$(tenant_count)
+    [ "${n:-0}" = 0 ] && { log "    no tenants"; return 0; }
+    $K annotate vcp -A --all $dry "arcology.skeptomai.com/quiesce=$qid" "arcology.skeptomai.com/quiesce-until=$until" --overwrite >/dev/null 2>&1 \
+      || log "    annotate failed in pass $pass (continuing)"
+    [ "$DRY_RUN" = 1 ] && { log "    DRY RUN: $n tenants would be annotated and waited for"; return 0; }
+    left=$(( end - $(date +%s) )); [ "$left" -lt 5 ] && left=5
+    $K wait --for=condition=Quiesced vcp --all -A --timeout="${left}s" >/dev/null 2>&1; rcw=$?
+    n2=$(tenant_count)
+    log "    pass $pass: $n tenants annotated, wait rc=$rcw, tenants listed now $n2"
+    # stable only if the wait covered everything AND no tenant appeared (or went) meanwhile; a tenant created during the wait has no annotation
+    [ "$rcw" = 0 ] && [ "$n2" = "$n" ] && break
+  done
+  log "    quiesce step finished: $(quiesced_count) of $(tenant_count) tenants Quiesced"
+}
+quiesce_tenants
+[ "$QUIESCE_ONLY" = 1 ] && { log "QUIESCE_ONLY: stopping here"; exit 0; }
 
 log "1/3 cordon all nodes"
 # Each node we cordon is also annotated, so cluster-post-boot-recovery.sh uncordons ONLY these after the power returns
