@@ -1,0 +1,14 @@
+[Unit]
+Description=k3s post-boot recovery (uncordon power-fail nodes, SPIRE agents, Flux nudge)
+Documentation=https://github.com/skeptomai/k3s-experiments/blob/master/scripts/cluster-post-boot-recovery.sh
+After=k3s.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cluster-post-boot-recovery.sh
+TimeoutStartSec=45min
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -33,7 +33,15 @@ dry=""; [ "$DRY_RUN" = 1 ] && dry="--dry-run=server"
 log "start (DRY_RUN=$DRY_RUN, drain cap ${DRAIN_CAP}s)"
 
 log "1/3 cordon all nodes"
-for n in $NODES; do $K cordon $dry "$n" >/dev/null 2>&1 && echo "    cordoned $n" || echo "    cordon $n failed (continuing)"; done
+# Each node we cordon is also annotated, so cluster-post-boot-recovery.sh uncordons ONLY these after the power returns
+# (never a node somebody cordoned on purpose).
+ANN=cluster.skeptomai.com/power-fail-cordon
+for n in $NODES; do
+  if $K cordon $dry "$n" >/dev/null 2>&1; then
+    [ "$DRY_RUN" = 1 ] || $K annotate node "$n" "$ANN=$(date -Is)" --overwrite >/dev/null 2>&1
+    echo "    cordoned $n"
+  else echo "    cordon $n failed (continuing)"; fi
+done
 
 log "2/3 drain all nodes in parallel (cap ${DRAIN_CAP}s)"
 pids=()
@@ -44,6 +52,10 @@ for n in $NODES; do
   pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p"; done
+for n in $NODES; do   # what is still there (and so what held the drain)? kept in the persistent log dir
+  rem=$($K get pods -A --field-selector spec.nodeName="$n" --no-headers 2>/dev/null | grep -v -E "Completed|Succeeded" | awk '{print $1"/"$2" "$4}')
+  [ -n "$rem" ] && { echo "$rem" > "$LOGDIR/remaining-$n.txt"; log "pods still on $n after the drain phase: $(echo "$rem" | wc -l) (see $LOGDIR/remaining-$n.txt)"; }
+done
 left=$($K get pods -A --no-headers 2>/dev/null | grep -v -E "Completed|Succeeded|Evicted" | wc -l)
 log "drain phase finished; pods still listed: $left (daemonset/static pods remain by design)"
 
