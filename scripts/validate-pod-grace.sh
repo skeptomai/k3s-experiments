@@ -15,7 +15,11 @@ NODE=${1:?usage: $0 <node>}
 NS=lab-grace-validate
 DIR=/tmp/gracevalidate
 SSH4="ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new cb@ipc4.taildd208.ts.net"
-SSHN="ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -J cb@ipc4.taildd208.ts.net cb@$NODE"
+if [ "$NODE" = ipc4 ]; then  # ipc4 is the jump host: jumping through it to itself is refused ("jumphost loop")
+  SSHN="ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new cb@ipc4.taildd208.ts.net"
+else
+  SSHN="ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -J cb@ipc4.taildd208.ts.net cb@$NODE"
+fi
 K="sudo k3s kubectl"
 fail=0
 
