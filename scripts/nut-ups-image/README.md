@@ -60,23 +60,26 @@ Then `./nut-ups-ctl.sh install` (idempotent, starts nothing) and `./nut-ups-ctl.
   within about 90 s of SSH returning; TrueNAS and the Spark re-established on their own; all 14 baseline
   containers, Prometheus (0 targets down) and the cluster were back. It exposed two defects, both fixed after:
   1. `StartLimitIntervalSec=0` was in `[Service]` (systemd ignores it there); it belongs in `[Unit]`.
-  2. **Boot race (first fix was wrong, see the second reboot):** TrueNAS imports the data pool from its
-     middleware; this unit starts the moment that finishes, and for a few seconds `upsd` (as the container's `nut`
-     user) cannot open `/etc/nut/ups.conf` on the pool's NFSv4-ACL dataset ("Operation not supported") while root
-     reads it fine, so the container restarted and recovered on its own about 15-20 s later. First attempt: wait
-     until the config is readable as the `nut` user; **the second reboot (15:33) showed that check passes and
-     `upsd` fails 3 s later anyway.** Cause not pinned down (TrueNAS is still doing post-import work at that moment).
-     Fix: `nut-ups-run.sh` now copies the config to tmpfs (`/run/nut-ups/etc`, as root, gid 101, mode 0640/0750) and
-     mounts that copy, so the container never reads the pool during boot. The source of truth stays on the pool.
-     Verified by permission tests (nut user reads every file, others denied) and a restart (`NRestarts=0`); NOT yet
-     by a third reboot.
+  2. **A boot-time failure that self-heals (OPEN, cause unknown):** the first `nut-ups` start after every boot fails
+     (`upsd: Can't open /etc/nut/ups.conf: Operation not supported`) and the unit's retry works about 15-20 s later
+     (seen on three reboots). It is **not** the config file: on the failing boot the pool was mounted once (stable
+     mount ID) and both root and the `nut` user could open the file on the host at all times, while inside the
+     container root could but the `nut` user could not even *execute* `head` from the image rootfs (`setpriv: failed to
+     execute head: Operation not supported`). Other Pelagos containers fail the same way at every boot
+     (`spawn 'openbao-satellite' failed ... Not supported (os error 95)`, same for `mktxp`), always before `containerd`
+     starts; the first successful start in each boot comes right after it. Tried and discarded: waiting until the
+     config is readable as `nut` (passes, then fails anyway) and copying the config to tmpfs (rejected as a workaround
+     that does not address the cause). Current state: plain bind mount of `/mnt/primary_storage/nut-ups/etc`, a
+     "root can read it" wait, and `diag()` output in `entrypoint.sh` (the container's own view of `/etc/nut` and
+     whether root and `nut` can open `ups.conf`, at start and when `upsd` exits). To find the cause use
+     `boot-probe/` (needs a planned nazgul reboot; see its README).
   Side effect to remember: **the OpenBao satellite comes back sealed after any nazgul reboot**; run
   `scripts/openbao-satellite-unseal.sh`.
 
 ## NOT tested
 
 - A real power event / real FSD on the production UPS (only the fake-UPS equivalent was run).
-- A reboot with the tmpfs-config fix in place (the third reboot).
+- A boot without the failed first start: the cause above is still unknown, so every boot has one failed start.
 - The UPS re-enumerating (wrapper logic only).
 
 ## Operating

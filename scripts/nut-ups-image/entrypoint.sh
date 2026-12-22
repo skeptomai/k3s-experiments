@@ -22,6 +22,19 @@ mkdir -p /run/nut
 chown nut:nut /run/nut
 chmod 0770 /run/nut
 
+# Diagnostics for the boot-time "Can't open /etc/nut/ups.conf: Operation not supported" (nazgul reboots 2026-12-21):
+# print this container's own view of /etc/nut and whether root and nut can open ups.conf, at key moments.
+diag() {
+  echo "diag[$1] $(date -Is)"
+  grep -E ' /etc/nut ' /proc/self/mountinfo | awk '{print "  mountinfo: id=" $1, "dev=" $3, "opts=" $6, $(NF-1), $NF}'
+  for who in root nut; do
+    if [ "$who" = root ]; then out=$(head -c1 /etc/nut/ups.conf 2>&1 >/dev/null)
+    else out=$(setpriv --reuid=nut --regid=nut --clear-groups head -c1 /etc/nut/ups.conf 2>&1 >/dev/null); fi
+    echo "  open ups.conf as $who: ${out:-ok}"
+  done
+}
+diag before-driver
+
 drv="$(command -v "$DRIVER" 2>/dev/null || ls /usr/libexec/nut/"$DRIVER" /lib/nut/"$DRIVER" /usr/lib/nut/"$DRIVER" 2>/dev/null | head -1)"
 [ -n "$drv" ] || { echo "driver $DRIVER not found" >&2; exit 2; }
 upsd_bin="$(command -v upsd || ls /usr/sbin/upsd /sbin/upsd 2>/dev/null | head -1)"
@@ -38,6 +51,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 
+diag before-upsd
 echo "starting upsd"
 "$upsd_bin" -u nut -F &
 upsd_pid=$!
@@ -62,7 +76,7 @@ trap term TERM INT
 # Only the driver and upsd are fatal; the upsmon loop is not waited on.
 while :; do
   kill -0 "$drv_pid" 2>/dev/null || { echo "driver exited; stopping the container" >&2; break; }
-  kill -0 "$upsd_pid" 2>/dev/null || { echo "upsd exited; stopping the container" >&2; break; }
+  kill -0 "$upsd_pid" 2>/dev/null || { echo "upsd exited; stopping the container" >&2; diag upsd-exited; break; }
   sleep 2
 done
 kill "$drv_pid" "$upsd_pid" $mon_loop_pid 2>/dev/null

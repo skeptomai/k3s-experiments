@@ -1,0 +1,10 @@
+[Unit]
+Description=TEMPORARY nut-ups boot probe
+DefaultDependencies=no
+After=local-fs-pre.target
+Before=sysinit.target
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/nut-probe.sh
+[Install]
+WantedBy=sysinit.target
