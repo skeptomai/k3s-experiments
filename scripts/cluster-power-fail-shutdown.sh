@@ -25,6 +25,8 @@ DRAIN_CAP=${DRAIN_CAP:-240}          # seconds, whole drain phase. Basis: the ni
 GRACE=${GRACE:-60}                   # pod termination grace during the drain
 NODES=${NODES:-"ipc4 ipc5 ipc6 ipc7 ipc8 ipc9"}
 K=${K:-"k3s kubectl"}
+LOGDIR=${LOGDIR:-/var/log/cluster-power-fail}   # persistent: /tmp is wiped by the reboot that follows (lost the ipc4 drain log on 2026-12-21)
+mkdir -p "$LOGDIR" 2>/dev/null || LOGDIR=/tmp
 log() { logger -t cluster-power-fail "$*" 2>/dev/null; echo "$(date -Is) $*"; }
 dry=""; [ "$DRY_RUN" = 1 ] && dry="--dry-run=server"
 
@@ -37,7 +39,7 @@ log "2/3 drain all nodes in parallel (cap ${DRAIN_CAP}s)"
 pids=()
 for n in $NODES; do
   ( timeout "$DRAIN_CAP" $K drain "$n" $dry --ignore-daemonsets --delete-emptydir-data --force \
-      --disable-eviction --grace-period="$GRACE" --timeout="${DRAIN_CAP}s" >/tmp/drain-"$n".log 2>&1; \
+      --disable-eviction --grace-period="$GRACE" --timeout="${DRAIN_CAP}s" >"$LOGDIR"/drain-"$n".log 2>&1; \
     echo "    drain $n: rc=$?" ) &
   pids+=($!)
 done
