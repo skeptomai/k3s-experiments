@@ -4,6 +4,8 @@
 #
 #   0. quiesce the tenants     (Arcology: ask every VirtualizedControlPlane to checkpoint and stop, wait until all are Quiesced,
 #                               and sweep again until no tenant appeared meanwhile; see "Quiesce" below)
+#   0b. snapshot the datastore pools (Arcology pool snapshot, issue #27: with the tenants stopped nothing writes, so the snapshot is the final
+#                               state; bounded by SNAPSHOT_CAP, a failure is logged and never delays the shutdown)
 #   1. cordon every node       (nothing can reschedule onto a node that is about to go down)
 #   2. stop the workloads      (drain all six nodes in parallel, bounded by DRAIN_CAP seconds; PDBs are bypassed with
 #                               --disable-eviction because on a power loss availability no longer matters; KubeVirt VMs
@@ -30,7 +32,11 @@ QUIESCE_CAP=${QUIESCE_CAP:-200}      # seconds for the whole quiesce step. Basis
                                      # --quiesce-deadline-seconds); measured on the lab 2026-12-22: 10 tenants of all three backends were
                                      # Quiesced in 35 s. Whatever happens the drain and the FSD still run.
 QUIESCE_VALID=${QUIESCE_VALID:-30}   # minutes the request stays valid; post-boot recovery releases it earlier when power returns sooner
-QUIESCE_ONLY=${QUIESCE_ONLY:-0}      # 1: run the quiesce step and stop (testing); never cordons, drains or raises FSD
+SNAPSHOT=${SNAPSHOT:-1}             # 0 skips the pool snapshot step
+SNAPSHOT_CAP=${SNAPSHOT_CAP:-60}     # seconds to wait for the pools' snapshots. Basis: a 4.7 MB snapshot of the lab pool took 0.4 s from the pool to
+                                     # the store (2026-12-23, hack/lab/pool-snapshot-drill.sh); a pool near its 2 GiB quota would need much longer, so
+                                     # the wait is bounded and the shutdown goes on whatever the outcome (the manager keeps retrying in the background)
+QUIESCE_ONLY=${QUIESCE_ONLY:-0}      # 1: run the quiesce and snapshot steps and stop (testing); never cordons, drains or raises FSD
 NODES=${NODES:-"ipc4 ipc5 ipc6 ipc7 ipc8 ipc9"}
 K=${K:-"k3s kubectl"}
 LOGDIR=${LOGDIR:-/var/log/cluster-power-fail}   # persistent: /tmp is wiped by the reboot that follows (lost the ipc4 drain log on 2026-12-21)
@@ -69,6 +75,36 @@ quiesce_tenants() {
   log "    quiesce step finished: $(quiesced_count) of $(tenant_count) tenants Quiesced"
 }
 quiesce_tenants
+
+# ---- 0b. snapshot the pools, now that the tenants have stopped writing (Arcology issue #27). The request id is new each time, so the snapshot is
+# a new object (<pool>-snap-power-fail-<time>.db in the backup store); manual snapshots are never deleted by retention, so these accumulate, one per
+# power loss. Every outcome is logged; none stops the shutdown.
+SID_PREFIX=power-fail-
+pool_field() { $K get virtualizedcontrolplanedatastore "$1" -o "jsonpath={.status.snapshot.$2}" 2>/dev/null; }
+snapshot_pools() {
+  if [ "$SNAPSHOT" != 1 ]; then log "0b/3 pool snapshot skipped (SNAPSHOT=$SNAPSHOT)"; return 0; fi
+  if ! $K get crd virtualizedcontrolplanedatastores.arcology.skeptomai.com >/dev/null 2>&1; then log "0b/3 no pool CRD: nothing to snapshot"; return 0; fi
+  local pools p req end answered
+  pools=$($K get virtualizedcontrolplanedatastores -o name 2>/dev/null | sed 's|.*/||')
+  [ -z "$pools" ] && { log "0b/3 no pools"; return 0; }
+  req="${SID_PREFIX}$(date +%s)"; end=$(( $(date +%s) + SNAPSHOT_CAP ))
+  log "0b/3 snapshot pools: $(echo $pools) (request $req, cap ${SNAPSHOT_CAP}s)"
+  [ "$DRY_RUN" = 1 ] && { log "    DRY RUN: each pool would get the annotation snapshot-now=$req and be waited for"; return 0; }
+  for p in $pools; do
+    $K annotate virtualizedcontrolplanedatastore "$p" "arcology.skeptomai.com/snapshot-now=$req" --overwrite >/dev/null 2>&1 || log "    annotate $p failed (continuing)"
+  done
+  while [ "$(date +%s)" -lt "$end" ]; do
+    answered=1; for p in $pools; do [ "$(pool_field "$p" lastRequest)" = "$req" ] || answered=0; done
+    [ "$answered" = 1 ] && break; sleep 2
+  done
+  for p in $pools; do
+    if [ "$(pool_field "$p" lastRequest)" = "$req" ]; then
+      case "$(pool_field "$p" lastID)" in *"-snap-$req") log "    $p: snapshot $(pool_field "$p" lastID).db stored, $(pool_field "$p" sizeBytes) bytes, revision $(pool_field "$p" revision)";;
+        *) log "    $p: request answered without a snapshot: $(pool_field "$p" message)";; esac
+    else log "    $p: no snapshot within ${SNAPSHOT_CAP}s (continuing; last message: '$(pool_field "$p" message)')"; fi
+  done
+}
+snapshot_pools
 [ "$QUIESCE_ONLY" = 1 ] && { log "QUIESCE_ONLY: stopping here"; exit 0; }
 
 log "1/3 cordon all nodes"
