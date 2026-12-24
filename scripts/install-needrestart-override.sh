@@ -7,7 +7,8 @@
 # Default: write /etc/needrestart/conf.d/50-pelagos.conf (root, 644) if it is missing or differs, then prove that needrestart still reads its
 # configuration (`needrestart -b -r l`, list only, never restarts anything; a broken drop-in would break the dpkg post-invoke hook of every apt
 # run) and that it knows the override. --check changes nothing and exits 1 if a node is off. --remove deletes the file.
-# Idempotent. Called at the start of each node by scripts/install-pelagos.sh, so a Pelagos rollout can never run without it.
+# Idempotent. STATUS 2026-12-24: the override was removed from all six nodes (`--remove`) and install-pelagos.sh no longer calls this script, because
+# pelagos#689/#691 (0.65.125) made pause units run from /var/lib/pelagos/pause-bin/; see CLAUDE.md. Kept for the case that this ever regresses.
 set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$REPO_ROOT/config/needrestart-pelagos.conf"; DST=/etc/needrestart/conf.d/50-pelagos.conf

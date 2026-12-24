@@ -8,8 +8,7 @@
 # unit, installs the run-cilium-bpf.mount unit (pelagos#477 CNI workaround --
 # see scripts/install-cilium.sh), and deploys the canonical k3s config from
 # config/k3s-server.yaml or config/k3s-agent.yaml in the repo root. Safe to run
-# multiple times (idempotent). Before the binary is replaced it also makes sure the needrestart override
-# (scripts/install-needrestart-override.sh, a temporary workaround for pelagos#689) is installed on the node.
+# multiple times (idempotent).
 #
 # Role-aware: deploys the server config (k3s-server.yaml on the etcd seed ipc4,
 # k3s-server-join.yaml with the token injected on ipc5/ipc6) + the `k3s` unit on
@@ -81,10 +80,9 @@ install_node() {
     fi
     svc=$(k3s_service "$node")
 
-    # BEFORE the pelagos binary is replaced: keep Ubuntu's needrestart from restarting the pause units of the pods that survive the drain (they keep
-    # running the old, deleted binary, and the next unattended dpkg upgrade would restart them). Temporary workaround for pelagos#689, see
-    # config/needrestart-pelagos.conf. A failure stops the install of this node: the replacement is what arms the problem.
-    "$REPO_ROOT/scripts/install-needrestart-override.sh" "$node" || { echo "ERROR: the needrestart override is not in place on $node; not replacing the pelagos binary" >&2; return 1; }
+    # (Until 2026-12-24 this step installed the needrestart override for pelagos#689, before the binary was replaced. It was removed once the
+    # fix of #689/#691 shipped in 0.65.125, every pause unit was recreated by it, and a replacement of /usr/bin/pelagos was shown not to disturb
+    # them. If pause units ever start running from the replaceable path again, scripts/install-needrestart-override.sh brings it back.)
 
     # Release asset arch matches the target node's actual CPU, not a fleet-wide
     # assumption -- lets one invocation mix amd64 (ipc4-9) and arm64 (cloud) nodes.
