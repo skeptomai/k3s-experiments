@@ -85,8 +85,10 @@ systemctl start nut-ups
 echo "3/4 wait for the UPS to answer through the container"
 for i in $(seq 1 60); do upsc cyberpower@$IP ups.status >/dev/null 2>&1 && break; sleep 1; done
 upsc cyberpower@$IP ups.status >/dev/null 2>&1 || { echo "FAILED: no answer from the container after 60 s -- run: nut-ups-ctl.sh rollback" >&2; exit 1; }
-echo "4/4 enable at boot"
+echo "4/4 enable at boot; mask TrueNAS's own driver units (in SLAVE mode there is no ups.conf, so nut-driver@cyberpower would fail and restart every 15 s, about 5700 log lines a day; rollback unmasks them)"
 systemctl enable nut-ups >/dev/null 2>&1
+systemctl mask --now nut-driver@cyberpower.service nut-driver-enumerator.service >/dev/null 2>&1
+systemctl daemon-reload; systemctl reset-failed nut-driver@cyberpower.service nut-driver-enumerator.service 2>/dev/null || true
 echo "cutover done; UPS status: $(upsc cyberpower@$IP ups.status)"
 REMOTE
   ;;
@@ -96,7 +98,9 @@ set -u
 echo "1/3 stop and disable the container"
 systemctl disable --now nut-ups 2>&1 | tail -1
 pelagos rm -f nut-ups >/dev/null 2>&1
-echo "2/3 TrueNAS back to MASTER with its own driver"
+echo "2/3 TrueNAS back to MASTER with its own driver (unmask its driver units first: cutover masks them)"
+systemctl unmask nut-driver@cyberpower.service nut-driver-enumerator.service 2>&1 | tail -1
+systemctl daemon-reload
 midclt call ups.update '{"mode":"MASTER","remotehost":""}' >/dev/null
 for i in $(seq 1 30); do upsc cyberpower@localhost ups.status >/dev/null 2>&1 && break; sleep 1; done
 echo "3/3 UPS status via TrueNAS: $(upsc cyberpower@localhost ups.status 2>&1)  driver: $(upsc cyberpower@localhost driver.version.data 2>&1)"

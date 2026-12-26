@@ -86,6 +86,9 @@ Then `./nut-ups-ctl.sh install` (idempotent, starts nothing) and `./nut-ups-ctl.
 
 - Status: `./nut-ups-ctl.sh status`. Container output: `journalctl -u nut-ups` (not `pelagos logs`; it runs attached).
 - Rollback: `./nut-ups-ctl.sh rollback` (container off, TrueNAS back to MASTER with its own driver, a few seconds).
-- While in `SLAVE` mode TrueNAS's `nut-driver@cyberpower` unit loops with "ups.conf does not exist" every 15 s.
-  It cannot touch the UPS (no config) and nothing alerts on it; expected.
+- While in `SLAVE` mode TrueNAS's `nut-driver@cyberpower` unit looped with "ups.conf does not exist" every 15 s (about 5700 syslog lines a day,
+  harmless but a smear in the logs once nazgul's syslog was kept). **Masked on 2026-12-26** (`systemctl mask --now nut-driver@cyberpower
+  nut-driver-enumerator`): the unit never touched the UPS, and `cutover` now masks it, `rollback` unmasks it first (the rollback needs it).
+  The unmask path has not been run live; if a rollback ever starts TrueNAS's driver, `systemctl unmask nut-driver@cyberpower nut-driver-enumerator` and `systemctl daemon-reload`.
+  A TrueNAS update may remove the mask: if the loop is back, mask again.
 - Upgrading NUT: change the base image / package versions, rebuild, `systemctl restart nut-ups`.
