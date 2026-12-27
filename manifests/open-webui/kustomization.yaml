@@ -7,4 +7,3 @@ resources:
   - deployment.yaml
   - service.yaml
   - bootstrap-admin.yaml
-  - ingress-funnel.yaml
