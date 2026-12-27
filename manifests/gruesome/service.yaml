@@ -3,15 +3,12 @@ kind: Service
 metadata:
   name: gruesome-platform
   namespace: gruesome
-  annotations:
-    # Expose on the tailnet via the Tailscale k8s operator → gruesome.taildd208.ts.net.
-    # Plain HTTP (Service mode, not Ingress/HTTPS) so the HTTP presigned AIStor URLs
-    # aren't blocked as mixed content. Reachable from any Tailscale device, anywhere.
-    #
-    # 2026-09-28: reverted from a ProxyGroup/Tailscale-Services migration -- see
-    # manifests/homelab-rag/service.yaml for why.
-    tailscale.com/expose: "true"
-    tailscale.com/hostname: "gruesome"
+  # No tailscale.com/expose any more (2026-12-27): the plain-HTTP Service-mode proxy
+  # was removed so the name "gruesome" can be reused by a tailnet-only HTTPS Ingress
+  # (ingress-tailnet.yaml) -> https://gruesome.taildd208.ts.net. This was plain HTTP only
+  # so that the presigned AIStor URLs (http://...:30320) would not be blocked as mixed
+  # content; those URLs are now https (S3_ENDPOINT -> https://nazgul.taildd208.ts.net:8449,
+  # a Tailscale serve front door on nazgul for AIStor).
 spec:
   selector: { app: gruesome-platform }
   ports:

@@ -3,14 +3,9 @@ kind: Service
 metadata:
   name: jupyter
   namespace: jupyter
-  annotations:
-    # Service-mode tailnet exposure -> jupyter.taildd208.ts.net, same
-    # proven pattern as manifests/gruesome and manifests/open-webui.
-    #
-    # 2026-09-28: reverted from a ProxyGroup/Tailscale-Services migration --
-    # see manifests/homelab-rag/service.yaml for why.
-    tailscale.com/expose: "true"
-    tailscale.com/hostname: "jupyter"
+  # No tailscale.com/expose any more (2026-12-27): the plain-HTTP Service-mode proxy
+  # was removed so the name "jupyter" can be reused by a tailnet-only HTTPS Ingress
+  # (ingress.yaml) -> https://jupyter.taildd208.ts.net.
 spec:
   selector:
     app: jupyter
