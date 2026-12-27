@@ -91,5 +91,5 @@ pod testing outbound port 22); Forgejo repos are cloned via
 `git-repos-egress` ExternalName Service (`manifests/homelab-rag/git-repos-egress.yaml`,
 the same Tailscale-operator egress pattern as `spark-egress.yaml`).
 
-Reachable at `http://homelab-rag.taildd208.ts.net/ask?q=...` from any
+Reachable at `https://homelab-rag.taildd208.ts.net/ask?q=...` from any
 tailnet device (including gptel on omen).

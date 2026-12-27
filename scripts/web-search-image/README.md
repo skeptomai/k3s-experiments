@@ -19,4 +19,4 @@ kubectl apply -f scripts/web-search-image/build-job.yaml   # builds + pushes to 
 kubectl -n flux-system annotate kustomization web-search reconcile.fluxcd.io/requestedAt="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite
 ```
 
-Reachable at `http://web-search.taildd208.ts.net/search?q=...` from any tailnet device.
+Reachable at `https://web-search.taildd208.ts.net/search?q=...` from any tailnet device.
