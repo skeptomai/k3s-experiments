@@ -13,6 +13,17 @@ spec:
     metadata:
       labels: { app: gruesome-platform }
     spec:
+      # In-cluster DNS resolves nazgul.taildd208.ts.net to nazgul's LAN IP (192.168.89.2), but
+      # the HTTPS front door for AIStor (Tailscale serve, :8449) only listens on nazgul's
+      # TAILNET address, so the server's own S3 calls (S3_ENDPOINT) were refused. Point this
+      # pod's view of that name at the tailnet IP (every ipc node routes 100.x via tailscale0;
+      # certificate verification still passes because the name is unchanged). If nazgul's
+      # Tailscale node ever re-registers, update this IP: `tailscale ip -4` in the
+      # ix-tailscale-tailscale-1 container on nazgul. The browser is unaffected (it resolves
+      # the name through tailnet DNS).
+      hostAliases:
+        - ip: "100.76.192.54"
+          hostnames: ["nazgul.taildd208.ts.net"]
       containers:
         - name: server
           image: 192.168.89.2:5004/gruesome-platform:0.1.7 # Zot local (self-mirror → insecure HTTP)
