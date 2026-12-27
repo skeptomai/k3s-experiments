@@ -1,0 +1,22 @@
+# Tailnet-only HTTPS for jupyter -> https://jupyter.taildd208.ts.net/
+#
+# JupyterLab asks for its token/password. WebSockets (kernels, terminals) go through this proxy.
+# No tailscale.com/funnel annotation: reachable only from inside the tailnet. The device
+# name comes from spec.tls[].hosts[0]; it can only be "jupyter" if the old Service-mode
+# proxy is gone first (service.yaml has no tailscale.com/expose any more), otherwise the
+# operator names it "jupyter-1". Tailscale issues the certificate itself.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tailnet
+  namespace: jupyter
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: jupyter
+      port:
+        number: 80
+  tls:
+    - hosts:
+        - jupyter

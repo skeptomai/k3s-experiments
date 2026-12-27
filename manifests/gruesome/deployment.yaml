@@ -26,10 +26,14 @@ spec:
             # AIStor (S3) on nazgul — endpoint + buckets non-secret; keys from the Secret.
             # Tailnet MagicDNS name (not the LAN IP): presigned game/save URLs are
             # fetched by the BROWSER, so the host must be reachable wherever the user
-            # is. nazgul runs Tailscale (host-net), AIStor binds 0.0.0.0:30320 → this
-            # resolves for any Tailscale-enrolled device, on-LAN or off (coffee shop).
+            # is, and HTTPS now that the app is served over HTTPS (an https page may not
+            # fetch http URLs: mixed content). nazgul runs Tailscale (host-net); a Tailscale
+            # serve front door on nazgul (https :8449 -> 127.0.0.1:30320, tailnet-only, set up
+            # 2026-12-27, not in this repo) terminates TLS for AIStor, which still listens on
+            # 0.0.0.0:30320 plain for the LAN. The proxy keeps the Host header, so the
+            # SigV4 signatures presigned for this host validate. CORS: AIStor reflects the origin.
             - name: S3_ENDPOINT
-              value: "http://nazgul.taildd208.ts.net:30320"
+              value: "https://nazgul.taildd208.ts.net:8449"
             - name: S3_REGION
               value: "us-east-1"
             - name: GAMES_BUCKET
