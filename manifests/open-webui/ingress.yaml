@@ -1,0 +1,30 @@
+# Tailnet-only HTTPS for Open WebUI -> https://open-webui.taildd208.ts.net/
+#
+# NO tailscale.com/funnel annotation: this is reachable only from inside the
+# tailnet. (The earlier public Funnel Ingress "open-webui-public-ingress" and the
+# plain-HTTP Service-mode proxy were removed on purpose, see the git history.)
+#
+# The device name comes from spec.tls[].hosts[0], not from the
+# tailscale.com/hostname annotation (which Ingress mode ignores). It can only be
+# "open-webui" if no other device holds that name, i.e. after the old
+# Service-mode proxy has been deleted -- check Tailscale's Machines list for a
+# stray "open-webui-1" after applying.
+#
+# Tailscale issues the certificate itself (Let's Encrypt), nothing to manage here.
+# Authentik's redirect_uris (blueprint-open-webui.yaml) and WEBUI_URL / 
+# OPENID_REDIRECT_URI (deployment.yaml) are pinned to this one name.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tailnet
+  namespace: open-webui
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: open-webui
+      port:
+        number: 80
+  tls:
+    - hosts:
+        - open-webui
