@@ -21,7 +21,7 @@
 # anywhere the tailnet is up, same as how ipc4-9 are already reached.
 set -euo pipefail
 
-PROM="http://nazgul.taildd208.ts.net:9090"
+PROM="https://nazgul.taildd208.ts.net:8445"
 
 echo "Nodes:"
 kubectl get nodes -o json | jq -r '

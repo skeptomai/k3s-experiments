@@ -17,7 +17,7 @@
 # Usage: prom-query.sh '<promql-expression>'
 set -euo pipefail
 
-PROM="http://nazgul.taildd208.ts.net:9090"
+PROM="https://nazgul.taildd208.ts.net:8445"
 
 if [ $# -ne 1 ]; then
   echo "Usage: $0 '<promql-expression>'" >&2

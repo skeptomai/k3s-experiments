@@ -14,7 +14,7 @@
 # with scripts/spark-node-monitoring/README.md if metric names change there.
 set -euo pipefail
 
-PROM="http://nazgul.taildd208.ts.net:9090"
+PROM="https://nazgul.taildd208.ts.net:8445"
 JOB="spark_node_exporter"
 
 q() {
