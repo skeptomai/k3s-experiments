@@ -1,0 +1,25 @@
+# Tailnet-only HTTPS for web-search -> https://web-search.taildd208.ts.net/
+#
+# Same recipe as manifests/open-webui/ingress.yaml: no tailscale.com/funnel (reachable only
+# from inside the tailnet), device name from spec.tls[].hosts[0]. It can only be
+# "web-search" if the old Service-mode proxy is gone first (service.yaml has no
+# tailscale.com/expose any more); otherwise the operator names it "web-search-1".
+# Tailscale issues the certificate itself.
+#
+# Callers (gptel's web_search tool in Emacs, see scripts/web-search-image/README.md)
+# must use https://web-search.taildd208.ts.net/search?q=...
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tailnet
+  namespace: web-search
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: web-search
+      port:
+        number: 80
+  tls:
+    - hosts:
+        - web-search
