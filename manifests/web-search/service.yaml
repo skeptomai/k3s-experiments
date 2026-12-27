@@ -3,17 +3,12 @@ kind: Service
 metadata:
   name: web-search
   namespace: web-search
-  annotations:
-    # Tailnet exposure, same proven Service-mode pattern as
-    # manifests/gruesome, manifests/open-webui, manifests/jupyter.
-    # Purpose: gptel's web_search tool calls this from omen, which is
-    # deliberately kept stateless (no local Python/ddgs install there) --
-    # see scripts/web-search-image/README.md.
-    #
-    # 2026-09-28: reverted from a ProxyGroup/Tailscale-Services migration --
-    # see manifests/homelab-rag/service.yaml for why.
-    tailscale.com/expose: "true"
-    tailscale.com/hostname: "web-search"
+  # No tailscale.com/expose any more: the plain-HTTP Service-mode proxy was removed
+  # so that the name "web-search" can be reused by a tailnet-only HTTPS Ingress
+  # (ingress.yaml, added in the next commit). Purpose of the service is unchanged:
+  # gptel's web_search tool calls it from omen, which is deliberately kept
+  # stateless (no local Python/ddgs install there) -- see scripts/web-search-image/README.md.
+  # Callers must use https://web-search.taildd208.ts.net once the Ingress exists.
 spec:
   selector:
     app: web-search
