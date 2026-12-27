@@ -62,7 +62,7 @@ data:
           # "authentik" to match the `forgejo admin auth add-oauth --name`
           # value used when registering it (see comment above).
           redirect_uris:
-            - url: "http://nazgul.taildd208.ts.net:3030/user/oauth2/authentik/callback"
+            - url: "https://nazgul.taildd208.ts.net:8443/user/oauth2/authentik/callback"
               matching_mode: "strict"
           signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
           property_mappings:
@@ -78,6 +78,6 @@ data:
           name: "Forgejo"
           slug: "forgejo"
           policy_engine_mode: "any"
-          meta_launch_url: "http://nazgul.taildd208.ts.net:3030/"
+          meta_launch_url: "https://nazgul.taildd208.ts.net:8443/"
           meta_description: "Self-hosted git (Forgejo) on nazgul"
           provider: !KeyOf forgejo-provider
