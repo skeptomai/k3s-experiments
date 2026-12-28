@@ -133,7 +133,7 @@ Unlike a typical remote-deploy workflow, Claude can SSH directly to the nodes an
 | `scripts/install-nut-clients.sh [node...]` | Installs/configures NUT client (upsmon) on ipc5-9 — called automatically by `reinstall-nodes.sh` |
 | `scripts/install-node-monitoring.sh [node...]` | Installs lm-sensors + persists `coretemp` for temperature metrics — called automatically by `reinstall-nodes.sh` |
 | `scripts/label-nodes.sh` | Applies durable `node-class` labels (performance=i5-12500T ipc4-6, fastest=i5-12500 non-T ipc7-9) for capability-based scheduling; idempotent, run after reinstall |
-| `scripts/deploy-pxe-configs.sh` | Deploys PXE iPXE scripts + autoinstall configs to nazgul (run from omen) |
+| `scripts/deploy-pxe-configs.sh [--self-test]` | Deploys PXE iPXE scripts + autoinstall configs to nazgul (run from omen). **Needs a Tailscale auth key**: the templates hold the placeholder `__TS_AUTHKEY__` (a real key was committed to this public repo until 2026-12-28); the script injects `$TS_AUTHKEY` or `op read` of 1Password item `Tailscale auth key (k3s nodes)` into a private temp file at deploy time. `ALLOW_NO_TS_KEY=1` deploys without one. |
 | `scripts/pxe-control.sh <status\|enable\|disable> [node]` | Enables/disables PXE boot per node (run from omen) |
 | `scripts/tailscale-cleanup.sh [--verify] <node...>` | Deletes stale Tailscale device(s) for a node before reinstall so it reclaims its name; `--verify` checks post-install. Needs a Tailscale OAuth client (devices:core write) via `TS_OAUTH_CLIENT_ID`/`_SECRET` env or 1Password `op://Private/Tailscale OAuth k3s`. Called automatically by `reinstall-nodes.sh`; no-op with a WARN if creds absent. |
 | `scripts/provision-tpm-devid.sh <node>` | Generates a TPM-bound DevID key on the node, creates a CSR, signs it with the DevID CA (key retrieved from 1Password `ipc-cluster DevID CA key`), and installs cert+blobs at `/etc/spire/`. Called automatically by `reinstall-nodes.sh`; warns if 1Password not authenticated. Idempotent. |
@@ -155,7 +155,7 @@ with `kubectl get nodes -l node-role.kubernetes.io/etcd`.
 
 **Manual steps** (only needed for ipc4 or if the automated script fails):
 
-1. `bash scripts/deploy-pxe-configs.sh` — sync repo configs to nazgul
+1. `bash scripts/deploy-pxe-configs.sh` — sync repo configs to nazgul (needs a fresh Tailscale auth key, see the scripts table: create one in the Tailscale admin console, Settings → Keys, short expiry, single-use)
 2. `bash scripts/pxe-control.sh enable <node>` — enable PXE for the node
 3. Reboot the node
 4. Wait for autoinstall (~10 min), then `bash scripts/pxe-control.sh disable <node>`
