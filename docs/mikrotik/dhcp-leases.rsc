@@ -1,4 +1,4 @@
-# 2026-12-19 09:47:25 by RouterOS 7.22.3
+# 2026-12-28 07:52:48 by RouterOS 7.22.3
 # software id = EXWY-84S5
 #
 # model = RB5009UG+S+
@@ -22,7 +22,6 @@ add address=192.168.89.2 comment="nazgul static" mac-address=\
     98:B7:85:00:E1:00 server=dhcp-nas
 add address=192.168.88.52 mac-address=A8:A1:59:43:2A:ED server=defconf
 add address=192.168.88.54 mac-address=A8:A1:59:43:2A:74 server=defconf
-add address=192.168.88.53 mac-address=A8:A1:59:43:2A:67 server=defconf
 add address=192.168.88.55 comment=ipc4 mac-address=D0:AD:08:9C:D2:CB server=\
     defconf
 add address=192.168.88.56 comment=ipc5 mac-address=D0:AD:08:9C:D1:45 server=\
@@ -53,3 +52,5 @@ add address=192.168.88.93 comment="spark-0d93 (Ethernet, DGX Spark)" \
     mac-address=4C:BB:47:E9:0D:93 server=defconf
 add address=192.168.89.13 client-id=1:30:52:53:c:4f:d5 mac-address=\
     30:52:53:0C:4F:D5 server=dhcp-nas
+add address=192.168.91.53 comment="media: ipc1" mac-address=A8:A1:59:43:2A:67 \
+    server=dhcp-media

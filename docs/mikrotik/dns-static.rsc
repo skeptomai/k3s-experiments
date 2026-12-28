@@ -1,4 +1,4 @@
-# 2026-12-19 09:46:21 by RouterOS 7.22.3
+# 2026-12-28 07:52:47 by RouterOS 7.22.3
 # software id = EXWY-84S5
 #
 # model = RB5009UG+S+
@@ -9,7 +9,7 @@ add address=192.168.88.38 name=voronpurple.home.skeptomai.com type=A
 add address=192.168.88.95 name=voronred.home.skeptomai.com type=A
 add address=192.168.68.88 name=garagecampi.home.skeptomai.com type=A
 add address=100.96.50.81 name=panlab.home.skeptomai.com type=A
-add address=192.168.88.53 name=ipc1.home.skeptomai.com type=A
+add address=192.168.91.53 name=ipc1.home.skeptomai.com type=A
 add address=192.168.88.52 name=ipc2.home.skeptomai.com type=A
 add address=192.168.88.54 name=ipc3.home.skeptomai.com type=A
 add address=192.168.88.64 name=photonmonox.home.skeptomai.com type=A
