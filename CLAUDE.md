@@ -113,6 +113,23 @@ Unlike a typical remote-deploy workflow, Claude can SSH directly to the nodes an
 
 **Never signal or stop a process on a node or nazgul without verifying the target first.** A Bash hook (`scripts/claude-hooks/guard-remote-kill.sh`) holds any `ssh ... kill|pkill|killall|systemctl kill|pelagos stop|kill|restart|rm` for confirmation. Verify with `ps -o pid,args -p <PID>` in a SEPARATE command (the PID column of `pelagos ps` is the container's parent, an intermediate `pelagos` process whose command line reads `pelagos compose up ...`, not the workload: signalling it kills the container), and prefer `systemctl restart <owning unit>`. Monitoring config changes on nazgul go through `pelagos/apply-config.sh` (see `~/Projects/orgfiles/home-network/monitoring.md`).
 
+## Reaching nazgul's monitoring services (since 2026-12-26)
+
+nazgul's `monitoring_lockdown` firewall table drops tcp 3000/3030/3100/9090/9093 from the network (including forwarded and DNAT'd traffic); only loopback and containers/bridges on nazgul itself are exempt. Everything else must use the tailnet HTTPS fronts (`tailscale serve`, valid Let's Encrypt cert for `nazgul.taildd208.ts.net`):
+
+| Service | URL |
+|---|---|
+| Forgejo | `https://nazgul.taildd208.ts.net:8443` (git over ssh stays `:2222`) |
+| Grafana | `:8444` |
+| Prometheus | `:8445` |
+| Alertmanager | `:8446` |
+| Loki | `:8447` (push: `/loki/api/v1/push`) |
+| TrueNAS UI | `:8448` |
+| AIStor | `:8449` |
+
+- From omen and the nodes the name resolves through Tailscale to nazgul's tailnet IP. **Inside a pod it resolves to nazgul's LAN IP (192.168.89.2), where the fronts do not listen**, so a workload that talks to them needs `hostAliases` mapping `nazgul.taildd208.ts.net` to nazgul's tailnet IP (currently `100.76.192.54`): see `manifests/promtail/daemonset.yaml`, `manifests/open-webui/deployment.yaml`, `manifests/gruesome/deployment.yaml`. If nazgul's tailnet IP changes, update all three. The pod -> nazgul path is a direct WireGuard tunnel over the home LAN (`tailscale ping` shows `direct 192.168.89.2`).
+- This silently stopped all cluster logs for ~26 h on 2026-12-27/28 (promtail pushed to `http://192.168.89.2:3100`). When adding anything that sends data to nazgul, use the HTTPS front and check that data arrives.
+
 ## Scripts
 
 | Script | Purpose |
