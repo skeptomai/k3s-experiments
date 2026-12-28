@@ -13,6 +13,11 @@ spec:
         app: promtail
     spec:
       serviceAccountName: promtail
+      # nazgul.taildd208.ts.net -> its tailnet IP (see configmap.yaml: pods
+      # otherwise resolve the name to the LAN IP, where the HTTPS fronts do not listen).
+      hostAliases:
+        - ip: "100.76.192.54"
+          hostnames: ["nazgul.taildd208.ts.net"]
       # ipc4-6 are intentionally untainted (this repo's CLAUDE.md) but be
       # explicit anyway, same as node-exporter's DaemonSet: every node,
       # including control-plane, gets a Promtail instance.

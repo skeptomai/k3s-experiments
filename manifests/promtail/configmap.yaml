@@ -12,10 +12,16 @@ data:
     positions:
       filename: /run/promtail/positions.yaml
 
-    # Plain LAN IP -- same as every other exporter/scrape target in this
-    # cluster, no Tailscale involved (docs/loki-log-aggregation-plan.md).
+    # Loki's HTTPS front on nazgul (tailscale serve, port 8447; Let's Encrypt
+    # certificate for nazgul.taildd208.ts.net). Plain http://192.168.89.2:3100
+    # has been dropped from the network by nazgul's monitoring_lockdown since
+    # 2026-12-26, which silently stopped all cluster logs. Inside a pod the name
+    # resolves to nazgul's LAN address (router DNS), where the HTTPS fronts do
+    # not listen, so the DaemonSet maps the name to nazgul's tailnet address
+    # with hostAliases (same pattern as manifests/gruesome). If nazgul's tailnet
+    # IP ever changes, update daemonset.yaml (and gruesome's deployment).
     clients:
-      - url: http://192.168.89.2:3100/loki/api/v1/push
+      - url: https://nazgul.taildd208.ts.net:8447/loki/api/v1/push
 
     scrape_configs:
       # -- Container logs --------------------------------------------------
