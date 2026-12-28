@@ -8,7 +8,7 @@ data:
   # this does not grant any Forgejo API token; see forgejo.md for how
   # programmatic access is handled separately). Forgejo runs outside k3s,
   # via Pelagos on nazgul (home-monitoring/pelagos/compose-forgejo.reml),
-  # not as a k3s Service -- reachable at nazgul.taildd208.ts.net:3030.
+  # not as a k3s Service -- reachable at https://nazgul.taildd208.ts.net:8443 (the plain :3030 port is closed since 2026-12-26).
   #
   # client_id/client_secret deliberately NOT pinned here (state: present
   # only touches attrs actually listed, same pattern as

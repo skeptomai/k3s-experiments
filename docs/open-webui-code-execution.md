@@ -83,9 +83,10 @@ dependency), runs server-side inside the open-webui pod.
   k8s API call would 403. Scoped to exactly `get`/`list`/`watch` on
   `nodes`/`pods`, cluster-wide (both are non-namespaced concepts) -- no
   write verbs, no other resources.
-- **Temps**: Prometheus on nazgul (`192.168.89.2:9090`, LAN-reachable
-  directly from cluster pods, same as the Zot registry pattern elsewhere
-  in this repo) -- `node_hwmon_temp_celsius{chip="platform_coretemp_0",sensor="temp1"}`
+- **Temps**: Prometheus on nazgul. *Until 2026-12-26* this was `192.168.89.2:9090` (LAN-reachable
+  directly from cluster pods); that plain port is now dropped by nazgul's `monitoring_lockdown`, so the
+  tool uses `https://nazgul.taildd208.ts.net:8445` and the open-webui Deployment maps the name to nazgul's
+  tailnet IP with `hostAliases` (pods otherwise resolve it to the LAN address) -- `node_hwmon_temp_celsius{chip="platform_coretemp_0",sensor="temp1"}`
   for per-node CPU package temp, `spark_gpu_temperature_celsius` for
   Spark. **Not authenticated** -- a real, accepted gap (nothing else
   calling Prometheus in this cluster is authenticated either; SPIRE

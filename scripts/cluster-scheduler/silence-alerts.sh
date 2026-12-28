@@ -80,6 +80,8 @@ set -uo pipefail
 # the script logic itself changes.
 export TZ="${TZ:-America/Los_Angeles}"
 
+# Runs ON nazgul (from loopback/containers), which nazgul's monitoring_lockdown exempts, so the plain port still works here.
+# From anywhere else use https://nazgul.taildd208.ts.net:8446 (scripts/silence-alerts.sh).
 ALERTMANAGER="http://192.168.89.2:9093"
 CREATED_BY="silence-alerts.sh"
 DEFAULT_DURATION="12h"

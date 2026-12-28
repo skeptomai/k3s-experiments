@@ -20,6 +20,13 @@ spec:
       # RBAC bound to it, so any k8s API call from a Tool would 403) before
       # this was made explicit.
       serviceAccountName: open-webui
+      # Prometheus on nazgul is only reachable over its HTTPS front (tailscale serve,
+      # :8445): plain :9090 is dropped by nazgul's monitoring_lockdown since 2026-12-26.
+      # Pods resolve the name to nazgul's LAN IP, so map it to the tailnet IP
+      # (same pattern as manifests/promtail and manifests/gruesome).
+      hostAliases:
+        - ip: "100.76.192.54"
+          hostnames: ["nazgul.taildd208.ts.net"]
       containers:
         - name: open-webui
           image: ghcr.io/open-webui/open-webui:main

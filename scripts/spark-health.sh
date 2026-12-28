@@ -3,7 +3,7 @@
 #
 # Spark is NOT a k3s node -- it's a standalone GPU host reachable only via
 # Prometheus scrape metrics (job="spark_node_exporter") from omen/gptel's
-# run_shell_k8s sandbox, which allow-lists nazgul.taildd208.ts.net:9090 but
+# run_shell_k8s sandbox, which allow-lists nazgul.taildd208.ts.net:8445 (was :9090, closed 2026-12-26) but
 # not Spark's own tailnet address (see ~/.config/gptel/srt-settings-k8s.json).
 # Deliberately does NOT touch kubectl/node/pod state -- added after gptel's
 # k8s preset answered "check spark" by misreporting the unrelated AWS

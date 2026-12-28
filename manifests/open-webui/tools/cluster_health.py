@@ -72,7 +72,7 @@ class Tools:
             query = urllib.parse.quote(
                 'node_hwmon_temp_celsius{chip="platform_coretemp_0",sensor="temp1"}'
             )
-            url = f"http://192.168.89.2:9090/api/v1/query?query={query}"
+            url = f"https://nazgul.taildd208.ts.net:8445/api/v1/query?query={query}"
             with urllib.request.urlopen(url, timeout=10) as resp:
                 data = json.load(resp)
             temp_lines = []
@@ -84,7 +84,7 @@ class Tools:
                 lines.append("CPU package temps:\n" + "\n".join(sorted(temp_lines)))
 
             gpu_url = (
-                "http://192.168.89.2:9090/api/v1/query?query=spark_gpu_temperature_celsius"
+                "https://nazgul.taildd208.ts.net:8445/api/v1/query?query=spark_gpu_temperature_celsius"
             )
             with urllib.request.urlopen(gpu_url, timeout=10) as resp:
                 gpu_data = json.load(resp)

@@ -1,3 +1,5 @@
+> **UPDATE 2026-12-28:** the plain-HTTP push described below (`http://192.168.89.2:3100`) no longer works: nazgul drops tcp 3100 from the network (`monitoring_lockdown`, since 2026-12-26) and cluster logs silently stopped reaching Loki for about 26 hours. Promtail now pushes to `https://nazgul.taildd208.ts.net:8447` and the DaemonSet maps that name to nazgul's tailnet IP with `hostAliases` (manifests/promtail). A ~26 h gap (2026-12-27 ~05:37 to 2026-12-28 ~07:50 PST) is not backfilled.
+
 # Log Aggregation Plan: Loki + Promtail
 
 ## Why

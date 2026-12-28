@@ -71,7 +71,9 @@ fi
 # require editing this script too, just whatever sets TZ before calling it.
 export TZ="${TZ:-America/Los_Angeles}"
 
-ALERTMANAGER="http://192.168.89.2:9093"
+# Alertmanager on nazgul is reachable only over its HTTPS front (tailscale serve :8446): plain :9093 is dropped
+# from the network by nazgul's monitoring_lockdown since 2026-12-26. Override with ALERTMANAGER=... if needed.
+ALERTMANAGER="${ALERTMANAGER:-https://nazgul.taildd208.ts.net:8446}"
 CREATED_BY="silence-alerts.sh"
 DEFAULT_DURATION="12h"
 

@@ -42,7 +42,8 @@ set -uo pipefail
 PROFILE="administrator"
 REGION="us-west-2"
 INSTANCE_NAME="aws-graviton-build"
-ALERTMANAGER="http://192.168.89.2:9093"
+# Alertmanager on nazgul: HTTPS front only (plain :9093 is dropped by nazgul's monitoring_lockdown since 2026-12-26).
+ALERTMANAGER="${ALERTMANAGER:-https://nazgul.taildd208.ts.net:8446}"
 # Alertmanager is only LAN-reachable, and this script runs on whatever
 # machine has AWS credentials -- not necessarily one with a route to the
 # LAN (e.g. no Tailscale subnet-route is advertised anymore, by design,
